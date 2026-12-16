@@ -1,0 +1,81 @@
+{
+  "ir_version": "1.0",
+  "module": "if_modport",
+  "params": {},
+  "nodes": [
+    {
+      "id": "u_m",
+      "def": "if_master",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [],
+        "rst": []
+      },
+      "ports": [
+        {
+          "name": "axi_if",
+          "dir": "inout",
+          "bundle": "b0"
+        }
+      ]
+    },
+    {
+      "id": "u_s",
+      "def": "if_slave",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [],
+        "rst": []
+      },
+      "ports": [
+        {
+          "name": "axi_if",
+          "dir": "inout",
+          "bundle": "b0"
+        }
+      ]
+    }
+  ],
+  "bundles": [
+    {
+      "id": "b0",
+      "label": "axi_if",
+      "src": "u_m",
+      "dst": "u_s",
+      "source_kind": "interface",
+      "signals": [
+        {
+          "name": "awvalid",
+          "dir": "fwd",
+          "width": 1,
+          "src_port": "m_bus",
+          "dst_port": "s_bus"
+        },
+        {
+          "name": "awaddr",
+          "dir": "fwd",
+          "width": 32,
+          "src_port": "m_bus",
+          "dst_port": "s_bus"
+        },
+        {
+          "name": "awready",
+          "dir": "bwd",
+          "width": 1,
+          "src_port": "s_bus",
+          "dst_port": "m_bus"
+        }
+      ],
+      "width_fwd": 33,
+      "width_bwd": 1,
+      "bus_type": "AXI",
+      "color": "#1f77b4"
+    }
+  ],
+  "globals": [],
+  "warnings": []
+}

@@ -1,0 +1,126 @@
+"""Command-line interface for rtl2arch."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from rtl2arch.pipeline import run_from_ir, run_pipeline
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="rtl2arch",
+        description=(
+            "Generate architecture block diagrams (SVG + Draw.io) from Verilog/SystemVerilog RTL."
+        ),
+    )
+    parser.add_argument("files", nargs="*", help="RTL source files (.v, .sv)")
+    parser.add_argument("-f", "--filelist", help="Path to filelist.f")
+    parser.add_argument("--top", help="Top module name")
+    parser.add_argument("--out", default="out", help="Output directory (default: out/)")
+    parser.add_argument("--ir-dir", help="Optional separate directory for IR JSON files")
+    parser.add_argument("--config", help="Optional rtl2arch.yaml configuration file")
+    parser.add_argument(
+        "--depth", type=int, default=1, help="Hierarchy depth to render (default: 1)"
+    )
+    parser.add_argument("-I", "--incdir", action="append", default=[], help="Include directory")
+    parser.add_argument("-D", "--define", action="append", default=[], help="Preprocessor macro")
+    parser.add_argument(
+        "--ignore-unknown-modules",
+        action="store_true",
+        help="Treat unresolved modules as blackbox nodes",
+    )
+    parser.add_argument(
+        "--expand-arrays",
+        action="store_true",
+        help="Expand generate/instance arrays instead of collapsing into ×N",
+    )
+    parser.add_argument(
+        "--glue-mode",
+        choices=["collapse", "node"],
+        default=None,
+        help="How to handle combinational/sequential glue logic (default: collapse)",
+    )
+    parser.add_argument(
+        "--keep-globals",
+        action="store_true",
+        help="Keep clock/reset/scan global nets in diagram instead of filtering",
+    )
+    parser.add_argument(
+        "--compact-labels",
+        action="store_true",
+        help="Show concise bus labels without bit-width breakdown",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable IR caching",
+    )
+    parser.add_argument(
+        "--netlistsvg",
+        action="store_true",
+        help="Also emit Yosys-compatible JSON for netlistsvg comparison",
+    )
+    parser.add_argument(
+        "--from-ir",
+        help="Render diagrams directly from an existing IR JSON file",
+    )
+    parser.add_argument(
+        "--list-instances",
+        action="store_true",
+        help="Print instances found in the top module",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.from_ir:
+        outputs = run_from_ir(
+            ir_file=args.from_ir,
+            out_dir=args.out,
+            config_path=args.config,
+            compact_labels=True if args.compact_labels else None,
+            emit_netlistsvg=args.netlistsvg,
+        )
+    else:
+        if not args.filelist and not args.files:
+            parser.error("Provide -f <filelist.f> or one or more RTL source files (or --from-ir).")
+        outputs = run_pipeline(
+            files=args.files,
+            filelist=args.filelist,
+            top=args.top,
+            out_dir=args.out,
+            ir_dir=args.ir_dir,
+            config_path=args.config,
+            incdirs=args.incdir,
+            defines=args.define,
+            depth=args.depth,
+            ignore_unknown_modules=args.ignore_unknown_modules,
+            expand_arrays=args.expand_arrays,
+            glue_mode=args.glue_mode,
+            keep_globals=args.keep_globals,
+            compact_labels=True if args.compact_labels else None,
+            use_cache=not args.no_cache,
+            emit_netlistsvg=args.netlistsvg,
+        )
+
+    top_ir = outputs.irs[outputs.top_module]
+    if args.list_instances:
+        for n in top_ir.nodes:
+            if n.kind in ("instance", "blackbox"):
+                print(f"{n.id}: {n.definition} ({n.kind})")
+
+    print(
+        f"rtl2arch: rendered {len(outputs.irs)} module(s) -> "
+        f"{len(outputs.svg_files)} SVG, {len(outputs.drawio_files)} Draw.io "
+        f"(cache={'hit' if outputs.cache_hit else 'miss'})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

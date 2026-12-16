@@ -1,0 +1,82 @@
+{
+  "ir_version": "1.0",
+  "module": "struct_req_rsp",
+  "params": {},
+  "nodes": [
+    {
+      "id": "u_master",
+      "def": "s_master",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk"
+        ],
+        "rst": []
+      },
+      "ports": [
+        {
+          "name": "axi",
+          "dir": "inout",
+          "bundle": "b0"
+        }
+      ]
+    },
+    {
+      "id": "u_slave",
+      "def": "s_slave",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk"
+        ],
+        "rst": []
+      },
+      "ports": [
+        {
+          "name": "axi",
+          "dir": "inout",
+          "bundle": "b0"
+        }
+      ]
+    }
+  ],
+  "bundles": [
+    {
+      "id": "b0",
+      "label": "axi",
+      "src": "u_master",
+      "dst": "u_slave",
+      "source_kind": "struct",
+      "signals": [
+        {
+          "name": "w_req",
+          "dir": "fwd",
+          "width": 65,
+          "src_port": "req_o",
+          "dst_port": "req_i"
+        },
+        {
+          "name": "w_rsp",
+          "dir": "bwd",
+          "width": 33,
+          "src_port": "rsp_o",
+          "dst_port": "rsp_i"
+        }
+      ],
+      "width_fwd": 65,
+      "width_bwd": 33
+    }
+  ],
+  "globals": [
+    {
+      "net": "clk",
+      "kind": "clock",
+      "fanout": 2
+    }
+  ],
+  "warnings": []
+}

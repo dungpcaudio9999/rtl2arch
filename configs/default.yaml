@@ -1,0 +1,46 @@
+globals:
+  keep: []
+  extra_regex:
+    - '^dft_'
+  fanout_ratio: 0.6
+
+bundles:
+  - name: AXI4
+    match: '^(m|s)?_?axi_?(aw|w|b|ar|r)'
+    initiator_hint: 'valid'
+    bus_type: 'AXI'
+    color: '#1f77b4'
+  - name: APB_CFG
+    match: '^(p|apb)_?(sel|enable|addr|wdata|rdata|ready|write|slverr)'
+    initiator_hint: 'sel'
+    bus_type: 'APB'
+    color: '#2ca02c'
+  - name: AHB
+    match: '^(h|ahb)_?(addr|trans|write|wdata|rdata|ready|sel|resp)'
+    initiator_hint: 'trans'
+    bus_type: 'AHB'
+    color: '#9467bd'
+
+styles:
+  bus_colors:
+    AXI: '#1f77b4'
+    APB: '#2ca02c'
+    AHB: '#9467bd'
+    default: '#334155'
+    cdc: '#dc2626'
+    rdc: '#d97706'
+  domain_colors:
+    - '#2563eb'
+    - '#059669'
+    - '#9333ea'
+    - '#db2777'
+    - '#ea580c'
+    - '#0891b2'
+
+layout:
+  pin: {}
+  compact_labels: false
+  glue_mode: 'collapse'
+  bundle_mode: 'cluster'
+  embed_depth: 1      # draw sub-modules inside each instance (0 = off)
+  edge_mode: 'aggregate'  # one edge per block pair; 'detail' = one per bundle

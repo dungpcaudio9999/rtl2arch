@@ -1,0 +1,185 @@
+{
+  "ir_version": "1.0",
+  "module": "cdc_fifo",
+  "params": {},
+  "nodes": [
+    {
+      "id": "u_afifo",
+      "def": "async_fifo",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk_a",
+          "clk_b"
+        ],
+        "rst": [
+          "rst_a_n",
+          "rst_b_n"
+        ]
+      },
+      "ports": [
+        {
+          "name": "dout",
+          "dir": "out",
+          "bundle": "b0"
+        },
+        {
+          "name": "din",
+          "dir": "in",
+          "bundle": "b1"
+        }
+      ]
+    },
+    {
+      "id": "u_dst",
+      "def": "dst_dom",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk_b"
+        ],
+        "rst": [
+          "rst_b_n"
+        ]
+      },
+      "ports": [
+        {
+          "name": "data_b",
+          "dir": "in",
+          "bundle": "b0"
+        },
+        {
+          "name": "fast_flag_i",
+          "dir": "in",
+          "bundle": "b2"
+        }
+      ]
+    },
+    {
+      "id": "u_src",
+      "def": "src_dom",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk_a"
+        ],
+        "rst": [
+          "rst_a_n"
+        ]
+      },
+      "ports": [
+        {
+          "name": "data_a",
+          "dir": "out",
+          "bundle": "b1"
+        },
+        {
+          "name": "fast_flag",
+          "dir": "out",
+          "bundle": "b2"
+        }
+      ]
+    }
+  ],
+  "bundles": [
+    {
+      "id": "b0",
+      "label": "u_afifo_to_u_dst",
+      "src": "u_afifo",
+      "dst": "u_dst",
+      "source_kind": "pair",
+      "signals": [
+        {
+          "name": "w_b",
+          "dir": "fwd",
+          "width": 8,
+          "src_port": "dout",
+          "dst_port": "data_b"
+        }
+      ],
+      "width_fwd": 8,
+      "width_bwd": 0
+    },
+    {
+      "id": "b1",
+      "label": "u_src_to_u_afifo",
+      "src": "u_src",
+      "dst": "u_afifo",
+      "source_kind": "pair",
+      "signals": [
+        {
+          "name": "w_a",
+          "dir": "fwd",
+          "width": 8,
+          "src_port": "data_a",
+          "dst_port": "din"
+        }
+      ],
+      "width_fwd": 8,
+      "width_bwd": 0
+    },
+    {
+      "id": "b2",
+      "label": "u_src_to_u_dst",
+      "src": "u_src",
+      "dst": "u_dst",
+      "source_kind": "pair",
+      "signals": [
+        {
+          "name": "w_cdc_sig",
+          "dir": "fwd",
+          "width": 1,
+          "src_port": "fast_flag",
+          "dst_port": "fast_flag_i"
+        }
+      ],
+      "width_fwd": 1,
+      "width_bwd": 0,
+      "crossing": {
+        "cdc": true,
+        "rdc": true,
+        "src_clk": [
+          "clk_a"
+        ],
+        "dst_clk": [
+          "clk_b"
+        ],
+        "src_rst": [
+          "rst_a_n"
+        ],
+        "dst_rst": [
+          "rst_b_n"
+        ]
+      }
+    }
+  ],
+  "globals": [
+    {
+      "net": "clk_a",
+      "kind": "clock",
+      "fanout": 2
+    },
+    {
+      "net": "clk_b",
+      "kind": "clock",
+      "fanout": 2
+    },
+    {
+      "net": "rst_a_n",
+      "kind": "reset",
+      "fanout": 2
+    },
+    {
+      "net": "rst_b_n",
+      "kind": "reset",
+      "fanout": 2
+    }
+  ],
+  "warnings": []
+}

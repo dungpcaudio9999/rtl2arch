@@ -1,0 +1,190 @@
+"""End-to-end rtl2arch pipeline orchestrator."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from rtl2arch.backend.drawio import write_drawio
+from rtl2arch.backend.netlistsvg import write_netlistsvg_json
+from rtl2arch.backend.svg import write_svg
+from rtl2arch.cache import compute_cache_key, load_cached_irs, save_cached_irs
+from rtl2arch.config import Rtl2ArchConfig, load_config
+from rtl2arch.frontend.slang_loader import ModuleExtraction, load_design
+from rtl2arch.ir.model import ModuleIR
+from rtl2arch.layout.elk_runner import LayoutResult, run_elk_layout
+from rtl2arch.netgraph.builder import build_netgraph
+from rtl2arch.report import write_report
+from rtl2arch.rules.bundler import build_module_ir
+
+
+@dataclass
+class PipelineOutputs:
+    """Artifacts produced by running rtl2arch."""
+
+    top_module: str
+    irs: dict[str, ModuleIR] = field(default_factory=dict)
+    layouts: dict[str, LayoutResult] = field(default_factory=dict)
+    ir_files: list[Path] = field(default_factory=list)
+    svg_files: list[Path] = field(default_factory=list)
+    drawio_files: list[Path] = field(default_factory=list)
+    netlistsvg_files: list[Path] = field(default_factory=list)
+    report_file: Path | None = None
+    cache_hit: bool = False
+
+
+def _build_irs_recursive(
+    mod: ModuleExtraction,
+    config: Rtl2ArchConfig,
+    glue_mode: str,
+    keep_globals: bool,
+    out_irs: dict[str, ModuleIR],
+) -> None:
+    if mod.module not in out_irs:
+        ng = build_netgraph(mod, glue_mode=glue_mode)
+        out_irs[mod.module] = build_module_ir(ng, config=config, keep_globals=keep_globals)
+    for child_mod in mod.children.values():
+        _build_irs_recursive(child_mod, config, glue_mode, keep_globals, out_irs)
+
+
+def render_irs(
+    irs: dict[str, ModuleIR],
+    top_module: str,
+    out_dir: str | Path,
+    ir_dir: str | Path | None = None,
+    config: Rtl2ArchConfig | None = None,
+    compact_labels: bool | None = None,
+    emit_netlistsvg: bool = False,
+) -> PipelineOutputs:
+    """Write IRs, run ELK layout, and emit SVG, Draw.io, report, and optional NetlistSVG JSON."""
+    if config is None:
+        config = load_config()
+
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    ir_path = Path(ir_dir) if ir_dir is not None else out_path / "ir"
+    ir_path.mkdir(parents=True, exist_ok=True)
+
+    result = PipelineOutputs(top_module=top_module, irs=irs)
+    for mod_name, ir_doc in irs.items():
+        ir_file = ir_path / f"{mod_name}.json"
+        ir_file.write_text(ir_doc.to_json(), encoding="utf-8")
+        result.ir_files.append(ir_file)
+
+        layout = run_elk_layout(
+            ir_doc, config=config, compact_labels=compact_labels, all_irs=irs
+        )
+        result.layouts[mod_name] = layout
+
+        svg_file = write_svg(layout, out_path / f"{mod_name}.svg", config=config)
+        drawio_file = write_drawio(layout, out_path / f"{mod_name}.drawio", config=config)
+        result.svg_files.append(svg_file)
+        result.drawio_files.append(drawio_file)
+
+        if emit_netlistsvg:
+            ns_file = write_netlistsvg_json(ir_doc, out_path / f"{mod_name}.netlistsvg.json")
+            result.netlistsvg_files.append(ns_file)
+
+    result.report_file = write_report(irs, top_module, out_path / "report.md")
+    return result
+
+
+def run_pipeline(
+    files: list[str] | None = None,
+    filelist: str | Path | None = None,
+    top: str | None = None,
+    out_dir: str | Path = "out",
+    ir_dir: str | Path | None = None,
+    config_path: str | Path | None = None,
+    incdirs: list[str] | None = None,
+    defines: list[str] | None = None,
+    depth: int = 1,
+    ignore_unknown_modules: bool = False,
+    expand_arrays: bool = False,
+    glue_mode: str | None = None,
+    keep_globals: bool = False,
+    compact_labels: bool | None = None,
+    use_cache: bool = True,
+    emit_netlistsvg: bool = False,
+) -> PipelineOutputs:
+    """Run full RTL -> NetGraph -> Rules -> IR -> ELK Layout -> SVG/Draw.io pipeline."""
+    config = load_config(config_path)
+    eff_glue = glue_mode if glue_mode is not None else config.layout.glue_mode
+    file_list = list(files or [])
+
+    out_path = Path(out_dir)
+    cache_dir = out_path / ".rtl2arch_cache"
+    flags = {
+        "depth": depth,
+        "ignore_unknown_modules": ignore_unknown_modules,
+        "expand_arrays": expand_arrays,
+        "glue_mode": eff_glue,
+        "keep_globals": keep_globals,
+        "incdirs": list(incdirs or []),
+        "defines": list(defines or []),
+    }
+    cache_key = compute_cache_key(file_list, filelist, top, config, flags)
+
+    irs: dict[str, ModuleIR] | None = None
+    cache_hit = False
+    if use_cache:
+        irs = load_cached_irs(cache_dir, cache_key)
+        if irs is not None:
+            cache_hit = True
+
+    if irs is None:
+        design = load_design(
+            files=file_list,
+            filelist=filelist,
+            top=top,
+            incdirs=incdirs,
+            defines=defines,
+            ignore_unknown_modules=ignore_unknown_modules,
+            expand_arrays=expand_arrays,
+            depth=depth,
+        )
+        irs = {}
+        _build_irs_recursive(
+            design.top_module,
+            config=config,
+            glue_mode=eff_glue,
+            keep_globals=keep_globals,
+            out_irs=irs,
+        )
+        if use_cache:
+            save_cached_irs(cache_dir, cache_key, irs)
+
+    top_name = top if top and top in irs else next(iter(irs.keys()))
+    outputs = render_irs(
+        irs=irs,
+        top_module=top_name,
+        out_dir=out_path,
+        ir_dir=ir_dir,
+        config=config,
+        compact_labels=compact_labels,
+        emit_netlistsvg=emit_netlistsvg,
+    )
+    outputs.cache_hit = cache_hit
+    return outputs
+
+
+def run_from_ir(
+    ir_file: str | Path,
+    out_dir: str | Path = "out",
+    config_path: str | Path | None = None,
+    compact_labels: bool | None = None,
+    emit_netlistsvg: bool = False,
+) -> PipelineOutputs:
+    """Render SVG/Draw.io/report directly from an existing IR JSON file."""
+    config = load_config(config_path)
+    data = json.loads(Path(ir_file).read_text(encoding="utf-8"))
+    ir_doc = ModuleIR.from_dict(data)
+    return render_irs(
+        irs={ir_doc.module: ir_doc},
+        top_module=ir_doc.module,
+        out_dir=out_dir,
+        config=config,
+        compact_labels=compact_labels,
+        emit_netlistsvg=emit_netlistsvg,
+    )

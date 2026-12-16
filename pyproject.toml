@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rtl2arch"
+version = "0.1.0"
+description = "Generate architecture block diagrams (SVG and Draw.io) from Verilog/SystemVerilog RTL"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pyslang==11.0.0",
+    "PyYAML>=6.0",
+    "jsonschema>=4.20",
+    "lxml>=5.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=6.2.5",
+    "ruff>=0.4.0",
+    "mypy>=1.10.0",
+    "deepdiff>=7.0.0",
+    "types-PyYAML",
+    "types-jsonschema",
+]
+
+[project.scripts]
+rtl2arch = "rtl2arch.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rtl2arch*"]
+
+[tool.setuptools.package-data]
+rtl2arch = ["ir/schema.json", "layout/elk_layout.mjs"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = false
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+mypy_path = "stubs"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:anyio"

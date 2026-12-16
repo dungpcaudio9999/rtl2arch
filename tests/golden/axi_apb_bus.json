@@ -1,0 +1,203 @@
+{
+  "ir_version": "1.0",
+  "module": "axi_apb_bus",
+  "params": {},
+  "nodes": [
+    {
+      "id": "u_cpu",
+      "def": "cpu_master",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk"
+        ],
+        "rst": [
+          "rst_n"
+        ]
+      },
+      "ports": [
+        {
+          "name": "AXI4",
+          "dir": "inout",
+          "bundle": "b0"
+        }
+      ]
+    },
+    {
+      "id": "u_uart",
+      "def": "apb_uart",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk"
+        ],
+        "rst": [
+          "rst_n"
+        ]
+      },
+      "ports": [
+        {
+          "name": "APB_CFG",
+          "dir": "inout",
+          "bundle": "b1"
+        }
+      ]
+    },
+    {
+      "id": "u_xbar",
+      "def": "bus_xbar",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk"
+        ],
+        "rst": [
+          "rst_n"
+        ]
+      },
+      "ports": [
+        {
+          "name": "AXI4",
+          "dir": "inout",
+          "bundle": "b0"
+        },
+        {
+          "name": "APB_CFG",
+          "dir": "inout",
+          "bundle": "b1"
+        }
+      ]
+    }
+  ],
+  "bundles": [
+    {
+      "id": "b0",
+      "label": "AXI4",
+      "src": "u_cpu",
+      "dst": "u_xbar",
+      "source_kind": "rule",
+      "signals": [
+        {
+          "name": "m_axi_awaddr",
+          "dir": "fwd",
+          "width": 32,
+          "src_port": "m_axi_awaddr",
+          "dst_port": "m_axi_awaddr"
+        },
+        {
+          "name": "m_axi_awready",
+          "dir": "bwd",
+          "width": 1,
+          "src_port": "m_axi_awready",
+          "dst_port": "m_axi_awready"
+        },
+        {
+          "name": "m_axi_awvalid",
+          "dir": "fwd",
+          "width": 1,
+          "src_port": "m_axi_awvalid",
+          "dst_port": "m_axi_awvalid"
+        },
+        {
+          "name": "m_axi_rdata",
+          "dir": "bwd",
+          "width": 64,
+          "src_port": "m_axi_rdata",
+          "dst_port": "m_axi_rdata"
+        },
+        {
+          "name": "m_axi_rvalid",
+          "dir": "bwd",
+          "width": 1,
+          "src_port": "m_axi_rvalid",
+          "dst_port": "m_axi_rvalid"
+        },
+        {
+          "name": "m_axi_wdata",
+          "dir": "fwd",
+          "width": 64,
+          "src_port": "m_axi_wdata",
+          "dst_port": "m_axi_wdata"
+        }
+      ],
+      "width_fwd": 97,
+      "width_bwd": 66,
+      "bus_type": "AXI",
+      "color": "#1f77b4"
+    },
+    {
+      "id": "b1",
+      "label": "APB_CFG",
+      "src": "u_xbar",
+      "dst": "u_uart",
+      "source_kind": "rule",
+      "signals": [
+        {
+          "name": "p_addr",
+          "dir": "fwd",
+          "width": 16,
+          "src_port": "p_addr",
+          "dst_port": "p_addr"
+        },
+        {
+          "name": "p_enable",
+          "dir": "fwd",
+          "width": 1,
+          "src_port": "p_enable",
+          "dst_port": "p_enable"
+        },
+        {
+          "name": "p_rdata",
+          "dir": "bwd",
+          "width": 32,
+          "src_port": "p_rdata",
+          "dst_port": "p_rdata"
+        },
+        {
+          "name": "p_ready",
+          "dir": "bwd",
+          "width": 1,
+          "src_port": "p_ready",
+          "dst_port": "p_ready"
+        },
+        {
+          "name": "p_sel",
+          "dir": "fwd",
+          "width": 1,
+          "src_port": "p_sel",
+          "dst_port": "p_sel"
+        },
+        {
+          "name": "p_wdata",
+          "dir": "fwd",
+          "width": 32,
+          "src_port": "p_wdata",
+          "dst_port": "p_wdata"
+        }
+      ],
+      "width_fwd": 50,
+      "width_bwd": 33,
+      "bus_type": "APB",
+      "color": "#2ca02c"
+    }
+  ],
+  "globals": [
+    {
+      "net": "clk",
+      "kind": "clock",
+      "fanout": 3
+    },
+    {
+      "net": "rst_n",
+      "kind": "reset",
+      "fanout": 3
+    }
+  ],
+  "warnings": []
+}

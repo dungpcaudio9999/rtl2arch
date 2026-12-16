@@ -1,0 +1,91 @@
+{
+  "ir_version": "1.0",
+  "module": "basic_2blocks",
+  "params": {},
+  "nodes": [
+    {
+      "id": "u_cons",
+      "def": "consumer",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk"
+        ],
+        "rst": [
+          "rst_n"
+        ]
+      },
+      "ports": [
+        {
+          "name": "u_prod_to_u_cons",
+          "dir": "in",
+          "bundle": "b0"
+        }
+      ]
+    },
+    {
+      "id": "u_prod",
+      "def": "producer",
+      "params": {},
+      "array": null,
+      "kind": "instance",
+      "domains": {
+        "clk": [
+          "clk"
+        ],
+        "rst": [
+          "rst_n"
+        ]
+      },
+      "ports": [
+        {
+          "name": "u_prod_to_u_cons",
+          "dir": "out",
+          "bundle": "b0"
+        }
+      ]
+    }
+  ],
+  "bundles": [
+    {
+      "id": "b0",
+      "label": "u_prod_to_u_cons",
+      "src": "u_prod",
+      "dst": "u_cons",
+      "source_kind": "pair",
+      "signals": [
+        {
+          "name": "first_beat",
+          "dir": "fwd",
+          "width": 1,
+          "src_port": "first_beat",
+          "dst_port": "first_beat"
+        },
+        {
+          "name": "latest_ptr",
+          "dir": "fwd",
+          "width": 8,
+          "src_port": "latest_ptr",
+          "dst_port": "latest_ptr"
+        }
+      ],
+      "width_fwd": 9,
+      "width_bwd": 0
+    }
+  ],
+  "globals": [
+    {
+      "net": "clk",
+      "kind": "clock",
+      "fanout": 2
+    },
+    {
+      "net": "rst_n",
+      "kind": "reset",
+      "fanout": 2
+    }
+  ],
+  "warnings": []
+}

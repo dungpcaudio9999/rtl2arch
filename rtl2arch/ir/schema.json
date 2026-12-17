@@ -45,7 +45,7 @@
             "properties": {
               "count": { "type": "integer", "minimum": 1 },
               "range": { "type": ["string", "null"] },
-              "kind": { "type": "string", "enum": ["instance", "generate"] }
+              "kind": { "type": "string", "enum": ["instance", "generate", "group"] }
             },
             "additionalProperties": true
           },

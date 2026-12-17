@@ -55,5 +55,17 @@ bundles:
 layout:
   pin:
     u_cpu: [0, 0]
-  glue_mode: collapse  # or 'node'
+  glue_mode: merge       # 'merge' | 'node' | 'collapse'
+  group_same_def: 4      # fold >= N same-definition siblings into one ×N block (0 = off)
+  edge_labels: named     # 'named' | 'signals' | 'width' | 'none'
 ```
+
+### Architecture-level simplification
+
+| Option | Default | Effect |
+|---|---|---|
+| `glue_mode` | `merge` | All parent-level `assign`/`always_*` logic becomes one `glue_logic` block, giving a star topology. `collapse` threads edges *through* logic and creates false block-to-block edges across shared decode/mux logic; `node` draws one glue block per statement. |
+| `globals.fanout_ratio` | `0.6` | Only applies to broadcast nets that enter from a parent input port. Nets driven internally are datapath and are never hidden. |
+| generate folding | on | Loop entries are grouped by instance path and definition, so a `for` with an inner `if` generate still folds into `×N`. |
+| `group_same_def` | `4` | Sibling scalar instances of one definition fold into `<def> ×N`; edges between members are dropped. `--expand-arrays` disables it. |
+| `edge_labels` | `named` | Aggregated edges show bus/struct/prefix names and total width; unnamed wires contribute width only. |

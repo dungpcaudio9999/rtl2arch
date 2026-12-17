@@ -312,15 +312,22 @@ def _emit_aggregated_edges(
         w_fwd = sum(b.width_fwd for b in blist)
         w_bwd = sum(b.width_bwd for b in blist)
         tag_w: dict[str, int] = {}
+        label_mode = config.layout.edge_labels
         for b in blist:
             auto = b.source_kind == "pair" or "_to_" in b.label
+            if label_mode == "width" or (auto and label_mode == "named"):
+                # Architecture view: unnamed point-to-point wires only contribute width.
+                continue
             if auto and b.signals:
                 for sig in b.signals:
                     nm = re.sub(r"_[io]$|_[nq]?[io]$", "", sig.name)
                     tag_w[nm] = tag_w.get(nm, 0) + sig.width
             else:
                 tag_w[b.label] = tag_w.get(b.label, 0) + b.width_fwd + b.width_bwd
-        lbl_text = _cluster_label(list(tag_w.items()), w_fwd + w_bwd)
+        lbl_text = (
+            "" if label_mode == "none"
+            else _cluster_label(list(tag_w.items()), w_fwd + w_bwd)
+        )
 
         cdc_flag = any(b.crossing and b.crossing.get("cdc") for b in blist)
         rdc_flag = any(b.crossing and b.crossing.get("rdc") for b in blist)
@@ -341,7 +348,7 @@ def _emit_aggregated_edges(
             "sources": [src_port_id],
             "targets": [dst_port_id],
         }
-        if is_root:
+        if is_root and lbl_text:
             # Inner edges stay unlabeled: the container would explode in size otherwise.
             e_dict["labels"] = [
                 {

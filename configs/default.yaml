@@ -40,7 +40,9 @@ styles:
 layout:
   pin: {}
   compact_labels: false
-  glue_mode: 'collapse'
+  glue_mode: 'merge'      # 'merge' (one logic block) | 'node' | 'collapse'
   bundle_mode: 'cluster'
   embed_depth: 1      # draw sub-modules inside each instance (0 = off)
   edge_mode: 'aggregate'  # one edge per block pair; 'detail' = one per bundle
+  group_same_def: 4   # fold >= N sibling instances of one definition into ×N (0 = off)
+  edge_labels: 'named'  # 'named' | 'signals' | 'width' | 'none'

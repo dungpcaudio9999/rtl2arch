@@ -47,8 +47,14 @@ def classify_global_net(
     fanout: int,
     num_instances: int,
     config: GlobalsConfig,
+    from_parent_input: bool = True,
 ) -> str | None:
-    """Return global net kind ('clock'|'reset'|'scan'|'high_fanout') or None if not global."""
+    """Return global net kind ('clock'|'reset'|'scan'|'high_fanout') or None if not global.
+
+    'high_fanout' only applies to broadcast nets entering from a parent input port
+    (from_parent_input). Nets driven by an instance or by parent logic are datapath,
+    however wide their fanout, and must stay visible.
+    """
     if _is_kept(net_name, config.keep):
         return None
 
@@ -73,7 +79,7 @@ def classify_global_net(
         except re.error:
             continue
 
-    if fanout >= 4 and num_instances >= 5 and config.fanout_ratio > 0:
+    if from_parent_input and fanout >= 4 and num_instances >= 5 and config.fanout_ratio > 0:
         if (fanout / num_instances) > config.fanout_ratio:
             return "high_fanout"
 
@@ -106,7 +112,11 @@ def filter_globals(
         endpoints = graph.net_endpoints.get(net_name, set())
         inst_fanout = len(endpoints & instance_ids)
         total_fanout = len(endpoints)
-        kind = classify_global_net(net_name, inst_fanout, num_instances, config)
+        drivers = graph.net_drivers.get(net_name, [])
+        from_parent_input = bool(drivers) and all(d.node_id == "io_in" for d in drivers)
+        kind = classify_global_net(
+            net_name, inst_fanout, num_instances, config, from_parent_input
+        )
         if kind is None:
             continue
 

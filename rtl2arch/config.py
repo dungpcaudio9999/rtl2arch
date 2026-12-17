@@ -61,10 +61,14 @@ class LayoutConfig:
 
     pin: dict[str, list[float]] = field(default_factory=dict)
     compact_labels: bool = False
-    glue_mode: str = "collapse"
+    glue_mode: str = "merge"
     bundle_mode: str = "cluster"
     embed_depth: int = 1
     edge_mode: str = "aggregate"  # 'aggregate' (one edge per block pair) | 'detail'
+    group_same_def: int = 4  # fold >= N sibling instances of one definition (0 = off)
+    # Aggregate edge label: 'named' (bus names + width; unnamed wires add width only),
+    # 'signals' (also list wire names), 'width' (width only), 'none'
+    edge_labels: str = "named"
 
 
 @dataclass
@@ -146,10 +150,12 @@ def _parse_config(data: dict[str, Any]) -> Rtl2ArchConfig:
     layout_cfg = LayoutConfig(
         pin=pins,
         compact_labels=bool(l_raw.get("compact_labels", False)),
-        glue_mode=str(l_raw.get("glue_mode", "collapse")),
+        glue_mode=str(l_raw.get("glue_mode", "merge")),
         bundle_mode=str(l_raw.get("bundle_mode", "cluster")),
         embed_depth=int(l_raw.get("embed_depth", 1)),
         edge_mode=str(l_raw.get("edge_mode", "aggregate")),
+        group_same_def=int(l_raw.get("group_same_def", 4)),
+        edge_labels=str(l_raw.get("edge_labels", "named")),
     )
 
     return Rtl2ArchConfig(

@@ -17,6 +17,7 @@ from rtl2arch.layout.elk_runner import LayoutResult, run_elk_layout
 from rtl2arch.netgraph.builder import build_netgraph
 from rtl2arch.report import write_report
 from rtl2arch.rules.bundler import build_module_ir
+from rtl2arch.rules.grouping import group_same_definition
 
 
 @dataclass
@@ -43,7 +44,8 @@ def _build_irs_recursive(
 ) -> None:
     if mod.module not in out_irs:
         ng = build_netgraph(mod, glue_mode=glue_mode)
-        out_irs[mod.module] = build_module_ir(ng, config=config, keep_globals=keep_globals)
+        ir = build_module_ir(ng, config=config, keep_globals=keep_globals)
+        out_irs[mod.module] = group_same_definition(ir, config.layout.group_same_def)
     for child_mod in mod.children.values():
         _build_irs_recursive(child_mod, config, glue_mode, keep_globals, out_irs)
 
@@ -110,6 +112,9 @@ def run_pipeline(
 ) -> PipelineOutputs:
     """Run full RTL -> NetGraph -> Rules -> IR -> ELK Layout -> SVG/Draw.io pipeline."""
     config = load_config(config_path)
+    if expand_arrays:
+        # Asking for every array element also means not folding sibling instances.
+        config.layout.group_same_def = 0
     eff_glue = glue_mode if glue_mode is not None else config.layout.glue_mode
     file_list = list(files or [])
 

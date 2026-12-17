@@ -103,7 +103,23 @@ def _ranges_overlap(
     return not (a_hi < b_lo or b_hi < a_lo)
 
 
-def build_netgraph(mod: ModuleExtraction, glue_mode: str = "collapse") -> NetGraph:
+MERGED_GLUE_ID = "glue_logic"
+
+
+def _glue_node_id(default_id: str, glue_mode: str) -> str:
+    """'merge' folds all parent-level logic into one shared node; 'node' keeps one per site."""
+    return MERGED_GLUE_ID if glue_mode == "merge" else default_id
+
+
+def _add_unique(eps: list[NetEndpoint], ep: NetEndpoint) -> None:
+    """Append ep unless an endpoint of the same node/slice is already present."""
+    for e in eps:
+        if (e.node_id, e.net_msb, e.net_lsb) == (ep.node_id, ep.net_msb, ep.net_lsb):
+            return
+    eps.append(ep)
+
+
+def build_netgraph(mod: ModuleExtraction, glue_mode: str = "merge") -> NetGraph:
     """Build driver/load graph for a ModuleExtraction."""
     nodes: dict[str, NetNode] = {}
     warnings: list[tuple[str, str, str | None]] = list(mod.warnings)
@@ -387,17 +403,18 @@ def _register_port_conn(
         if not leaves:
             warnings.append(("TIE_OFF", where, "Constant expression"))
             return
-        if glue_mode == "node":
-            glue_id = f"glue_port_{inst.id}_{pc.port_name}"
+        if glue_mode in ("node", "merge"):
+            glue_id = _glue_node_id(f"glue_port_{inst.id}_{pc.port_name}", glue_mode)
             nodes[glue_id] = NetNode(
                 id=glue_id,
-                definition=expr.op or "logic",
+                definition="logic" if glue_mode == "merge" else (expr.op or "logic"),
                 kind="glue",
             )
             for leaf in leaves:
                 if leaf.net:
                     bnet = _base_net(leaf.net)
-                    net_loads[bnet].append(
+                    _add_unique(
+                        net_loads[bnet],
                         NetEndpoint(
                             node_id=glue_id,
                             port_name=bnet,
@@ -408,7 +425,7 @@ def _register_port_conn(
                         )
                     )
                     net_endpoints[bnet].add(glue_id)
-            synth_net = f"__glue_{glue_id}"
+            synth_net = f"__glue_{glue_id}__{inst.id}__{pc.port_name}"
             net_drivers[synth_net].append(
                 NetEndpoint(
                     node_id=glue_id,
@@ -496,6 +513,8 @@ def _process_assign(
     if not rhs_leaves or not asgn.lhs:
         return
 
+    # 'collapse' threads every expression through (legacy; creates false block-to-block
+    # edges across decode/mux logic). 'node'/'merge' only thread simple aliases.
     if asgn.is_simple_alias or glue_mode == "collapse":
         for lhs_ref in asgn.lhs:
             if lhs_ref.kind != "net" or not lhs_ref.net:
@@ -511,9 +530,9 @@ def _process_assign(
                         net_endpoints[clk].add(ep.node_id)
         return
 
-    # glue_mode == "node" for non-alias logic
-    glue_id = f"glue_{idx}"
-    op_label = asgn.op or "logic"
+    # glue_mode in ("node", "merge") for non-alias logic
+    glue_id = _glue_node_id(f"glue_{idx}", glue_mode)
+    op_label = "logic" if glue_mode == "merge" else (asgn.op or "logic")
     nodes[glue_id] = NetNode(
         id=glue_id,
         definition=op_label,
@@ -523,7 +542,8 @@ def _process_assign(
         if not r_leaf.net:
             continue
         bnet = _base_net(r_leaf.net)
-        net_loads[bnet].append(
+        _add_unique(
+            net_loads[bnet],
             NetEndpoint(
                 node_id=glue_id,
                 port_name=bnet,
@@ -539,7 +559,8 @@ def _process_assign(
         if not lhs_ref.net:
             continue
         bnet = _base_net(lhs_ref.net)
-        net_drivers[bnet].append(
+        _add_unique(
+            net_drivers[bnet],
             NetEndpoint(
                 node_id=glue_id,
                 port_name=bnet,

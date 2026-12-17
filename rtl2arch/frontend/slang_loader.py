@@ -835,34 +835,44 @@ def _extract_scope_items(
                     per_entry_insts.append(e_insts)
                     per_entry_bodies.append(e_bodies)
 
-                if per_entry_insts and all(
-                    len(x) == len(per_entry_insts[0]) for x in per_entry_insts
-                ):
-                    for slot_idx in range(len(per_entry_insts[0])):
-                        group = [entry_list[slot_idx] for entry_list in per_entry_insts]
-                        base_name = group[0].id
-                        existing_ids = {i.id for i in instances_out}
-                        candidate_id = f"{prefix}{base_name}" if prefix else base_name
-                        if candidate_id in existing_ids:
-                            candidate_id = f"{prefix}{gen_name}.{base_name}"
-                        collapsed = _collapse_instances(
-                            group,
-                            count=len(group),
-                            range_str=f"[0:{len(group) - 1}]",
-                            array_kind="generate",
-                            inst_id=candidate_id,
+                # Group by (instance path, definition) across entries rather than by slot,
+                # so loops whose entries differ (e.g. an if-generate that instantiates only
+                # for some indices) still collapse into one ×N block per instance kind.
+                groups: dict[tuple[str, str], list[tuple[int, InstanceInfo]]] = {}
+                for idx, entry_list in enumerate(per_entry_insts):
+                    for inst in entry_list:
+                        groups.setdefault((inst.id, inst.definition), []).append((idx, inst))
+                existing_ids = {i.id for i in instances_out}
+                for (base_name, _def), members in groups.items():
+                    if len(members) < 2:
+                        idx, inst = members[0]
+                        orig_id = inst.id
+                        inst.id = f"{prefix}{gen_name}[{idx}].{orig_id}"
+                        instances_out.append(inst)
+                        if orig_id in per_entry_bodies[idx]:
+                            child_bodies[inst.id] = (per_entry_bodies[idx][orig_id][0], inst)
+                        continue
+                    idxs = [i for i, _ in members]
+                    contiguous = idxs == list(range(idxs[0], idxs[-1] + 1))
+                    candidate_id = f"{prefix}{base_name}" if prefix else base_name
+                    if candidate_id in existing_ids:
+                        candidate_id = f"{prefix}{gen_name}.{base_name}"
+                    existing_ids.add(candidate_id)
+                    group = [inst for _, inst in members]
+                    collapsed = _collapse_instances(
+                        group,
+                        count=len(group),
+                        range_str=f"[{idxs[0]}:{idxs[-1]}]" if contiguous else None,
+                        array_kind="generate",
+                        inst_id=candidate_id,
+                    )
+                    instances_out.append(collapsed)
+                    first_idx = idxs[0]
+                    if collapsed.has_children and base_name in per_entry_bodies[first_idx]:
+                        child_bodies[collapsed.id] = (
+                            per_entry_bodies[first_idx][base_name][0],
+                            collapsed,
                         )
-                        instances_out.append(collapsed)
-                        if collapsed.has_children and group[0].id in per_entry_bodies[0]:
-                            child_bodies[collapsed.id] = (
-                                per_entry_bodies[0][group[0].id][0],
-                                collapsed,
-                            )
-                else:
-                    for idx, entry_list in enumerate(per_entry_insts):
-                        for inst in entry_list:
-                            inst.id = f"{prefix}{gen_name}[{idx}].{inst.id}"
-                            instances_out.append(inst)
 
         elif isinstance(m, ast.ContinuousAssignSymbol):
             asgn = m.assignment

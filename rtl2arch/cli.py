@@ -34,13 +34,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--expand-arrays",
         action="store_true",
-        help="Expand generate/instance arrays instead of collapsing into ×N",
+        help=(
+            "Expand generate/instance arrays and same-definition groups "
+            "instead of collapsing into ×N"
+        ),
     )
     parser.add_argument(
         "--glue-mode",
-        choices=["collapse", "node"],
+        choices=["merge", "node", "collapse"],
         default=None,
-        help="How to handle combinational/sequential glue logic (default: collapse)",
+        help=(
+            "How to handle parent-level glue logic "
+            "(default: merge = one shared logic block)"
+        ),
     )
     parser.add_argument(
         "--keep-globals",

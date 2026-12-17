@@ -8,7 +8,7 @@ from pathlib import Path
 from lxml import etree
 
 from rtl2arch.config import Rtl2ArchConfig, load_config
-from rtl2arch.layout.elk_runner import LaidOutNode, LayoutResult
+from rtl2arch.layout.elk_runner import LaidOutNode, LayoutResult, format_node_subtitle
 
 
 def _domain_color_map(
@@ -21,20 +21,30 @@ def _domain_color_map(
     }
 
 
-def _node_style(node: LaidOutNode, dom_colors: dict[str, str]) -> str:
-    if node.kind == "io":
-        fill, stroke, dashed = "#f1f5f9", "#475569", "0"
-    elif node.kind == "glue":
-        fill, stroke, dashed = "#fef9c3", "#ca8a04", "0"
-    elif node.kind == "blackbox":
-        fill = "#f8fafc"
-        stroke = dom_colors.get(node.domains_clk[0], "#64748b") if node.domains_clk else "#64748b"
-        dashed = "1"
-    else:
-        fill = "#ffffff"
-        stroke = dom_colors.get(node.domains_clk[0], "#1e293b") if node.domains_clk else "#1e293b"
-        dashed = "0"
+_ROLE_PALETTE: dict[str, tuple[str, str]] = {
+    "stage": ("#dbeafe", "#2563eb"),
+    "alu": ("#ffedd5", "#ea580c"),
+    "memory": ("#d1fae5", "#059669"),
+    "control": ("#ede9fe", "#7c3aed"),
+    "mux": ("#fef3c7", "#d97706"),
+    "io": ("#e2e8f0", "#475569"),
+    "blackbox": ("#f1f5f9", "#64748b"),
+    "default": ("#ffffff", "#334155"),
+}
 
+
+def _node_style(node: LaidOutNode, dom_colors: dict[str, str]) -> str:
+    role = node.shape
+    if node.kind == "io":
+        role = "io"
+    elif node.kind == "glue":
+        role = "mux"
+    elif node.kind == "blackbox":
+        role = "blackbox"
+
+    fill, role_stroke = _ROLE_PALETTE.get(role, _ROLE_PALETTE["default"])
+    dashed = "1" if role == "blackbox" else "0"
+    stroke = dom_colors.get(node.domains_clk[0], role_stroke) if node.domains_clk else role_stroke
     stroke_w = "2" if node.domains_clk else "1"
     return (
         f"rounded=0;whiteSpace=wrap;html=1;fillColor={fill};"
@@ -47,14 +57,12 @@ def _node_label_html(node: LaidOutNode) -> str:
     title = node.display_name or node.id
     if node.array and node.array.get("count", 1) > 1:
         title = f"{title} ×{node.array['count']}"
-    sub = node.definition
-    if node.params and node.parent_id is None:
-        p_str = ", ".join(f"{k}={v}" for k, v in sorted(node.params.items()))
-        if len(p_str) > 36:
-            p_str = p_str[:33] + "..."
-        sub = f"{sub} #({p_str})"
-    if node.kind == "blackbox":
-        sub = f"{sub} [blackbox]"
+    sub = format_node_subtitle(
+        node.definition,
+        node.params,
+        node.kind,
+        include_params=node.parent_id is None,
+    )
     return (
         f"<b>{html.escape(title)}</b><br/>"
         f"<font color='#475569' style='font-size:10px'>{html.escape(sub)}</font>"
@@ -71,6 +79,8 @@ def render_drawio(
 
     mxfile = etree.Element("mxfile", host="rtl2arch", version="24.0.0")
     diagram = etree.SubElement(mxfile, "diagram", id=f"diag_{layout.module}", name=layout.module)
+    page_w = 827 if layout.page_mode == "a4_portrait" else int(round(layout.width))
+    page_h = 1169 if layout.page_mode == "a4_portrait" else int(round(layout.height))
     model = etree.SubElement(
         diagram,
         "mxGraphModel",
@@ -85,8 +95,8 @@ def render_drawio(
         fold="1",
         page="1",
         pageScale="1",
-        pageWidth=f"{int(round(layout.width))}",
-        pageHeight=f"{int(round(layout.height))}",
+        pageWidth=str(page_w),
+        pageHeight=str(page_h),
         math="0",
         shadow="0",
     )
@@ -101,6 +111,56 @@ def render_drawio(
         for port in node.ports
     }
 
+    # Core frame & Left/Right External Interface Bars (matching refs/ibex_diagram.svg)
+    if layout.core_frame is not None:
+        fx, fy, fw, fh = layout.core_frame
+        fcell = etree.SubElement(
+            root,
+            "mxCell",
+            id="module_frame",
+            value=f"<b>{html.escape(layout.module)}</b>",
+            style=(
+                "rounded=0;whiteSpace=wrap;html=1;fillColor=#f8fafc;"
+                "strokeColor=#334155;strokeWidth=1.5;verticalAlign=top;spacingTop=4;"
+                "fontFamily=Helvetica;fontSize=12;"
+            ),
+            vertex="1",
+            parent="1",
+        )
+        etree.SubElement(
+            fcell,
+            "mxGeometry",
+            x=f"{fx:.1f}",
+            y=f"{fy:.1f}",
+            width=f"{fw:.1f}",
+            height=f"{fh:.1f}",
+            **{"as": "geometry"},
+        )
+
+    for b_idx, bar in enumerate(layout.interface_bars):
+        bcell = etree.SubElement(
+            root,
+            "mxCell",
+            id=f"ifbar_{b_idx}",
+            value=html.escape(bar.label),
+            style=(
+                "rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;"
+                "strokeColor=#0f172a;strokeWidth=1.4;horizontal=0;"
+                "fontFamily=Helvetica;fontSize=10;"
+            ),
+            vertex="1",
+            parent="1",
+        )
+        etree.SubElement(
+            bcell,
+            "mxGeometry",
+            x=f"{bar.x:.1f}",
+            y=f"{bar.y:.1f}",
+            width=f"{bar.width:.1f}",
+            height=f"{bar.height:.1f}",
+            **{"as": "geometry"},
+        )
+
     # Vertices (exact same x, y, width, height as SVG)
     for nid, node in layout.nodes.items():
         cell_id = f"node_{nid}"
@@ -109,7 +169,8 @@ def render_drawio(
         if node.is_container:
             fill = "#f1f5f9" if node.id.count("::") == 0 else "#e2e8f0"
             style = style.replace("fillColor=#ffffff", f"fillColor={fill}")
-            style += "align=left;spacingLeft=10;rounded=1;arcSize=4;container=1;"
+            style = style.replace("fillColor=#eff6ff", f"fillColor={fill}")
+            style += "align=left;spacingLeft=10;rounded=0;container=1;"
 
         if node.drill_down:
             uo = etree.SubElement(
@@ -156,21 +217,24 @@ def render_drawio(
         entry_x = dst_port.rel_x if dst_port else 0.0
         entry_y = dst_port.rel_y if dst_port else 0.5
 
-        stroke_w = "2" if (edge.width_fwd + edge.width_bwd) > 1 else "1"
+        total_bits = edge.width_fwd + edge.width_bwd
+        stroke_w = "1.2" if total_bits >= 16 else "0.8"
         dashed = "1" if (edge.cdc or edge.rdc) else "0"
         start_arrow = "classic" if edge.bidirectional else "none"
         style = (
             f"edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;"
+            f"jumpStyle=arc;jumpSize=6;"
             f"exitX={exit_x:.4f};exitY={exit_y:.4f};exitDx=0;exitDy=0;"
             f"entryX={entry_x:.4f};entryY={entry_y:.4f};entryDx=0;entryDy=0;"
             f"strokeColor={edge.color};strokeWidth={stroke_w};dashed={dashed};"
-            f"endArrow=classic;startArrow={start_arrow};fontColor={edge.color};fontSize=10;"
+            f"endArrow=classic;startArrow={start_arrow};endSize=4;startSize=4;"
+            f"fontColor={edge.color};fontSize=9;"
         )
         ecell = etree.SubElement(
             root,
             "mxCell",
             id=f"edge_{edge.id}",
-            value=edge.label_text,
+            value=edge.label.text if edge.label else "",
             style=style,
             edge="1",
             parent="1",
@@ -187,6 +251,39 @@ def render_drawio(
                     x=f"{bp.x:.1f}",
                     y=f"{bp.y:.1f}",
                 )
+
+    # Local external I/O stubs (compact annotations matching SVG)
+    if layout.io_stubs:
+        for idx, st in enumerate(layout.io_stubs):
+            node = layout.nodes.get(st.node_id)
+            if node is None:
+                continue
+            is_in = st.direction == "in"
+            sx = node.x + node.width / 2.0
+            sy = (node.y - 24.0) if is_in else (node.y + node.height + 8.0)
+            prefix = "↓ " if is_in else "↓ "
+            scell = etree.SubElement(
+                root,
+                "mxCell",
+                id=f"iostub_{idx}",
+                value=f"{prefix}{st.label}",
+                style=(
+                    "text;html=1;align=center;verticalAlign=middle;resizable=0;"
+                    "points=[];autosize=1;strokeColor=none;fillColor=none;"
+                    "fontColor=#475569;fontSize=9;"
+                ),
+                vertex="1",
+                parent="1",
+            )
+            etree.SubElement(
+                scell,
+                "mxGeometry",
+                x=f"{sx - 36.0:.1f}",
+                y=f"{sy:.1f}",
+                width="72.0",
+                height="16.0",
+                **{"as": "geometry"},
+            )
 
     # Legend cells for clock domains (M5)
     if layout.all_clk_domains:

@@ -36,6 +36,7 @@ styles:
     - '#db2777'
     - '#ea580c'
     - '#0891b2'
+  shapes: {}          # optional per-node/definition shape override (stage|alu|mux|memory|control|io|blackbox|default)
 
 layout:
   pin: {}
@@ -46,3 +47,6 @@ layout:
   edge_mode: 'aggregate'  # one edge per block pair; 'detail' = one per bundle
   group_same_def: 4   # fold >= N sibling instances of one definition into ×N (0 = off)
   edge_labels: 'named'  # 'named' | 'signals' | 'width' | 'none'
+  page: 'a4_portrait' # 'a4_portrait' (fit A4 vertical width) | 'auto'
+  pipeline_mode: 'auto' # 'auto' (detect pipeline stages) | 'off'
+  pipeline_stages: [] # optional explicit stage lists, e.g. [[if_stage], [id_stage], [ex_block], [wb_stage]]

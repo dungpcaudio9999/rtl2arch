@@ -77,12 +77,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print instances found in the top module",
     )
+    parser.add_argument(
+        "--page",
+        choices=["auto", "a4-portrait", "a4_portrait"],
+        default=None,
+        help="Page format target (default from config: a4_portrait)",
+    )
+    parser.add_argument(
+        "--no-pipeline",
+        action="store_true",
+        help="Disable automatic pipeline stage partitioning",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    page_opt = args.page.replace("-", "_") if args.page else None
+    pipeline_mode = "off" if args.no_pipeline else None
 
     if args.from_ir:
         outputs = run_from_ir(
@@ -91,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
             config_path=args.config,
             compact_labels=True if args.compact_labels else None,
             emit_netlistsvg=args.netlistsvg,
+            page=page_opt,
+            pipeline_mode=pipeline_mode,
         )
     else:
         if not args.filelist and not args.files:
@@ -112,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
             compact_labels=True if args.compact_labels else None,
             use_cache=not args.no_cache,
             emit_netlistsvg=args.netlistsvg,
+            page=page_opt,
+            pipeline_mode=pipeline_mode,
         )
 
     top_ir = outputs.irs[outputs.top_module]

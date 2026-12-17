@@ -109,19 +109,26 @@ def run_pipeline(
     compact_labels: bool | None = None,
     use_cache: bool = True,
     emit_netlistsvg: bool = False,
+    page: str | None = None,
+    pipeline_mode: str | None = None,
 ) -> PipelineOutputs:
     """Run full RTL -> NetGraph -> Rules -> IR -> ELK Layout -> SVG/Draw.io pipeline."""
     config = load_config(config_path)
+    if page is not None:
+        config.layout.page = page.replace("-", "_")
+    if pipeline_mode is not None:
+        config.layout.pipeline_mode = pipeline_mode
     if expand_arrays:
         # Asking for every array element also means not folding sibling instances.
         config.layout.group_same_def = 0
     eff_glue = glue_mode if glue_mode is not None else config.layout.glue_mode
+    eff_depth = max(depth, 1 + max(0, config.layout.embed_depth))
     file_list = list(files or [])
 
     out_path = Path(out_dir)
     cache_dir = out_path / ".rtl2arch_cache"
     flags = {
-        "depth": depth,
+        "depth": eff_depth,
         "ignore_unknown_modules": ignore_unknown_modules,
         "expand_arrays": expand_arrays,
         "glue_mode": eff_glue,
@@ -147,7 +154,7 @@ def run_pipeline(
             defines=defines,
             ignore_unknown_modules=ignore_unknown_modules,
             expand_arrays=expand_arrays,
-            depth=depth,
+            depth=eff_depth,
         )
         irs = {}
         _build_irs_recursive(
@@ -180,13 +187,30 @@ def run_from_ir(
     config_path: str | Path | None = None,
     compact_labels: bool | None = None,
     emit_netlistsvg: bool = False,
+    page: str | None = None,
+    pipeline_mode: str | None = None,
 ) -> PipelineOutputs:
     """Render SVG/Draw.io/report directly from an existing IR JSON file."""
     config = load_config(config_path)
-    data = json.loads(Path(ir_file).read_text(encoding="utf-8"))
+    if page is not None:
+        config.layout.page = page.replace("-", "_")
+    if pipeline_mode is not None:
+        config.layout.pipeline_mode = pipeline_mode
+    ir_path = Path(ir_file)
+    data = json.loads(ir_path.read_text(encoding="utf-8"))
     ir_doc = ModuleIR.from_dict(data)
+    irs: dict[str, ModuleIR] = {ir_doc.module: ir_doc}
+    if config.layout.embed_depth > 0:
+        for sib in sorted(ir_path.parent.glob("*.json")):
+            if sib.resolve() == ir_path.resolve():
+                continue
+            try:
+                sib_doc = ModuleIR.from_dict(json.loads(sib.read_text(encoding="utf-8")))
+                irs.setdefault(sib_doc.module, sib_doc)
+            except Exception:
+                continue
     return render_irs(
-        irs={ir_doc.module: ir_doc},
+        irs=irs,
         top_module=ir_doc.module,
         out_dir=out_dir,
         config=config,

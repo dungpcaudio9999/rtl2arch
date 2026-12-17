@@ -53,6 +53,7 @@ class StylesConfig:
             "#0891b2",
         ]
     )
+    shapes: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -69,6 +70,9 @@ class LayoutConfig:
     # Aggregate edge label: 'named' (bus names + width; unnamed wires add width only),
     # 'signals' (also list wire names), 'width' (width only), 'none'
     edge_labels: str = "named"
+    page: str = "auto"  # 'auto' | 'a4_portrait'
+    pipeline_mode: str = "auto"  # 'auto' | 'off'
+    pipeline_stages: list[list[str]] = field(default_factory=list)
 
 
 @dataclass
@@ -142,11 +146,18 @@ def _parse_config(data: dict[str, Any]) -> Rtl2ArchConfig:
     bus_colors = dict(default_styles.bus_colors)
     bus_colors.update(s_raw.get("bus_colors") or {})
     domain_colors = list(s_raw.get("domain_colors") or default_styles.domain_colors)
-    styles_cfg = StylesConfig(bus_colors=bus_colors, domain_colors=domain_colors)
+    shapes_raw = s_raw.get("shapes") or {}
+    shapes = {str(k): str(v) for k, v in shapes_raw.items()}
+    styles_cfg = StylesConfig(
+        bus_colors=bus_colors, domain_colors=domain_colors, shapes=shapes
+    )
 
     l_raw = data.get("layout") or {}
     pin_raw = l_raw.get("pin") or {}
     pins = {str(k): [float(v[0]), float(v[1])] for k, v in pin_raw.items() if len(v) >= 2}
+    stages_raw = l_raw.get("pipeline_stages") or []
+    pipeline_stages = [[str(item) for item in grp] for grp in stages_raw if isinstance(grp, list)]
+    page_val = str(l_raw.get("page", "auto")).replace("-", "_")
     layout_cfg = LayoutConfig(
         pin=pins,
         compact_labels=bool(l_raw.get("compact_labels", False)),
@@ -156,6 +167,9 @@ def _parse_config(data: dict[str, Any]) -> Rtl2ArchConfig:
         edge_mode=str(l_raw.get("edge_mode", "aggregate")),
         group_same_def=int(l_raw.get("group_same_def", 4)),
         edge_labels=str(l_raw.get("edge_labels", "named")),
+        page=page_val,
+        pipeline_mode=str(l_raw.get("pipeline_mode", "auto")),
+        pipeline_stages=pipeline_stages,
     )
 
     return Rtl2ArchConfig(

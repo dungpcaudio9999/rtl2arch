@@ -36,6 +36,7 @@ def test_svg_and_drawio_zero_pixel_parity(name: str) -> None:
         st = me.get("style", "")
         assert "rounded=0" in st
         assert "edgeStyle=orthogonalEdgeStyle" in st
+        assert "jumpStyle=arc" in st
 
     # Verify 0.0 px coordinate parity for every node
     for nid, lnode in layout.nodes.items():
@@ -82,3 +83,40 @@ def test_netlistsvg_json_export() -> None:
     assert set(mod["cells"].keys()) == {"u_cpu", "u_uart", "u_xbar"}
     assert "AXI4" in mod["netnames"]
     assert "APB_CFG" in mod["netnames"]
+
+
+def test_svg_crossing_arc_jump_and_junction_exclusion() -> None:
+    from rtl2arch.backend.svg import _build_edge_paths_with_jumps
+    from rtl2arch.layout.elk_runner import LaidOutEdge, Point
+
+    def _mk_edge(eid: str, src_p: str, dst_p: str, pts: list[tuple[float, float]]) -> LaidOutEdge:
+        return LaidOutEdge(
+            id=eid,
+            bundle_id=eid,
+            src_node="a",
+            dst_node="b",
+            src_port_id=src_p,
+            dst_port_id=dst_p,
+            source_kind="cluster",
+            label_text="",
+            width_fwd=8,
+            width_bwd=0,
+            bidirectional=False,
+            color="#334155",
+            cdc=False,
+            rdc=False,
+            points=[Point(x, y) for x, y in pts],
+        )
+
+    # Distinct nets crossing at (50, 50) -> horizontal edge gets an arc jump
+    e_h = _mk_edge("e0", "p_s0", "p_d0", [(0.0, 50.0), (100.0, 50.0)])
+    e_v = _mk_edge("e1", "p_s1", "p_d1", [(50.0, 0.0), (50.0, 100.0)])
+    paths = _build_edge_paths_with_jumps([e_h, e_v])
+    assert " A " in paths[0]
+    assert " A " not in paths[1]
+
+    # Shared electrical port (fanout T-junction) -> no arc jump
+    e_h_same = _mk_edge("e2", "p_shared", "p_d2", [(0.0, 50.0), (100.0, 50.0)])
+    e_v_same = _mk_edge("e3", "p_shared", "p_d3", [(50.0, 0.0), (50.0, 100.0)])
+    paths_same = _build_edge_paths_with_jumps([e_h_same, e_v_same])
+    assert " A " not in paths_same[0]

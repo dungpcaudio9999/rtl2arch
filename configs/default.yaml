@@ -50,3 +50,5 @@ layout:
   page: 'a4_portrait' # 'a4_portrait' (fit A4 vertical width) | 'auto'
   pipeline_mode: 'auto' # 'auto' (detect pipeline stages) | 'off'
   pipeline_stages: [] # optional explicit stage lists, e.g. [[if_stage], [id_stage], [ex_block], [wb_stage]]
+  child_layout: 'auto' # 'auto' (row in top/bottom bands, column in pipeline stages) | 'row' | 'column'
+  container_layout: {} # optional per-container override, e.g. { cs_registers_i: row }

@@ -1,0 +1,9 @@
+# Default CPU Pipeline template (Ibex-style horizontal pipeline stages)
+layout:
+  template: 'cpu_pipeline'
+  page: 'a4_portrait'
+  pipeline_mode: 'auto'
+  embed_depth: 1
+  edge_mode: 'aggregate'
+  edge_labels: 'named'
+  child_layout: 'auto'

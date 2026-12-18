@@ -1,0 +1,13 @@
+# CPU Microarchitecture Analysis template (IF/DE-EX/ICache datapath with MUX, pipe_reg, bit-widths)
+layout:
+  template: 'microarch'
+  page: 'a4_portrait'
+  pipeline_mode: 'off'
+  embed_depth: 0
+  edge_mode: 'detail'
+  edge_labels: 'signals'
+  glue_mode: 'merge'
+  group_same_def: 0
+  child_layout: 'auto'
+  min_edge_width: 2
+  max_edges_per_node: 5

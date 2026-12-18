@@ -143,6 +143,7 @@ class LayoutResult:
     io_stubs: list[IOStub] = field(default_factory=list)
     core_frame: tuple[float, float, float, float] | None = None
     interface_bars: list[InterfaceBar] = field(default_factory=list)
+    template: str = "cpu_pipeline"
 
 
 def format_bundle_label(bundle: IRBundle, compact: bool = False) -> str:
@@ -160,11 +161,15 @@ _NARROW_CHARS = frozenset("iljI.,:;!|'tfr()[]")
 _WIDE_CHARS = frozenset("mwMW@%#")
 
 _STAGE_PATTERNS: list[tuple[int, re.Pattern[str]]] = [
-    (1, re.compile(r"(^|_)(if_stage|fetch|prefetch|icache|bpred|branch_pred)($|_)", re.I)),
-    (2, re.compile(r"(^|_)(id_stage|decode|dec_stage|issue|regfile|register_file|rf)($|_)", re.I)),
-    (3, re.compile(r"(^|_)(ex_block|ex_stage|exec|execute|alu|multdiv|muldiv|lsu|load_store|fpu|dcache)($|_)", re.I)),
-    (4, re.compile(r"(^|_)(wb_stage|writeback|wb|commit|retire)($|_)", re.I)),
+    (1, re.compile(r"(^|_)(if_stage|frontend|fetch|prefetch|bpred|branch_pred)($|_)", re.I)),
+    (2, re.compile(r"(^|_)(id_stage|decode|dec_stage|regfile|register_file|rf)($|_)", re.I)),
+    (3, re.compile(r"(^|_)(issue|issue_stage|dispatch)($|_)", re.I)),
+    (4, re.compile(r"(^|_)(ex_block|ex_stage|exec|execute|alu|multdiv|muldiv|lsu|load_store|fpu)($|_)", re.I)),
+    (5, re.compile(r"(^|_)(wb_stage|writeback|wb|commit|commit_stage|retire)($|_)", re.I)),
 ]
+
+_TOP_ZONE_PAT = re.compile(r"(^|_)(cache_subsystem|hpdcache|icache|dcache|l1_cache|l2_cache)($|_)", re.I)
+_BOT_ZONE_PAT = re.compile(r"(^|_)(controller|ctrl|csr_regfile|cs_registers|csr|pmp|debug|tracer|rvfi|probes|perf)($|_)", re.I)
 
 _SHAPE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("alu", re.compile(r"(^|_)(alu|multdiv|muldiv|mult|div|fpu|mac|shifter|adder)($|_)", re.I)),
@@ -750,18 +755,34 @@ def _rect_overlaps(
     )
 
 
+def _segment_hits_rect(
+    p0: Point, p1: Point, rx: float, ry: float, rw: float, rh: float, pad: float = 2.5
+) -> bool:
+    """Return True if an orthogonal segment p0->p1 intersects the padded rectangle."""
+    x1, x2 = min(p0.x, p1.x), max(p0.x, p1.x)
+    y1, y2 = min(p0.y, p1.y), max(p0.y, p1.y)
+    return not (
+        x2 < rx - pad
+        or x1 > rx + rw + pad
+        or y2 < ry - pad
+        or y1 > ry + rh + pad
+    )
+
+
 def _place_label_on_edge(
     points: list[Point],
     text: str,
     laid_nodes: dict[str, LaidOutNode],
     placed_labels: list[LaidOutLabel],
+    other_segments: list[tuple[Point, Point]] | None = None,
+    reserved_boxes: list[tuple[float, float, float, float]] | None = None,
 ) -> LaidOutLabel | None:
-    """Place a compact edge label on a straight segment only if it avoids all blocks & labels."""
+    """Place a compact edge label only where it avoids all blocks, labels, headers, and other wires."""
     if not text or len(points) < 2:
         return None
 
-    lbl_w = round(max(24.0, _estimate_text_width(text, 8.5, bold=True) + 6.0), 1)
-    lbl_h = 13.0
+    lbl_w = round(max(28.0, _estimate_text_width(text, 9.5, bold=True) + 10.0), 1)
+    lbl_h = 14.0
 
     segs: list[tuple[float, Point, Point]] = []
     for p0, p1 in zip(points, points[1:], strict=False):
@@ -769,48 +790,60 @@ def _place_label_on_edge(
         segs.append((seg_len, p0, p1))
     segs.sort(key=lambda item: item[0], reverse=True)
 
+    other_segs = other_segments or []
+    res_boxes = reserved_boxes or []
+
     for seg_len, p0, p1 in segs:
         is_horiz = abs(p0.y - p1.y) < 1e-3
         min_req = (lbl_w + 8.0) if is_horiz else (lbl_h + 10.0)
         if seg_len < min_req:
             continue
 
-        mx = (p0.x + p1.x) / 2.0
-        my = (p0.y + p1.y) / 2.0
-        if is_horiz:
-            candidates = [
-                (mx - lbl_w / 2.0, my - lbl_h - 2.0),
-                (mx - lbl_w / 2.0, my + 2.0),
-            ]
-        else:
-            candidates = [
-                (mx + 3.0, my - lbl_h / 2.0),
-                (mx - lbl_w - 3.0, my - lbl_h / 2.0),
-            ]
+        for frac in (0.5, 0.3, 0.7):
+            mx = p0.x + (p1.x - p0.x) * frac
+            my = p0.y + (p1.y - p0.y) * frac
+            if is_horiz:
+                candidates = [
+                    (mx - lbl_w / 2.0, my - lbl_h - 2.5),
+                    (mx - lbl_w / 2.0, my + 2.5),
+                ]
+            else:
+                candidates = [
+                    (mx + 3.5, my - lbl_h / 2.0),
+                    (mx - lbl_w - 3.5, my - lbl_h / 2.0),
+                ]
 
-        for cx, cy in candidates:
-            hit_node = any(
-                _rect_overlaps(cx, cy, lbl_w, lbl_h, n.x, n.y, n.width, n.height, pad=4.0)
-                for n in laid_nodes.values()
-                if not n.is_container
-            )
-            if hit_node:
-                continue
-            hit_lbl = any(
-                _rect_overlaps(cx, cy, lbl_w, lbl_h, lb.x, lb.y, lb.width, lb.height, pad=2.0)
-                for lb in placed_labels
-            )
-            if hit_lbl:
-                continue
-            lbl = LaidOutLabel(
-                text=text,
-                x=round(cx, 1),
-                y=round(cy, 1),
-                width=lbl_w,
-                height=lbl_h,
-            )
-            placed_labels.append(lbl)
-            return lbl
+            for cx, cy in candidates:
+                if any(
+                    _rect_overlaps(cx, cy, lbl_w, lbl_h, n.x, n.y, n.width, n.height, pad=4.0)
+                    for n in laid_nodes.values()
+                    if not n.is_container
+                ):
+                    continue
+                if any(
+                    _rect_overlaps(cx, cy, lbl_w, lbl_h, lb.x, lb.y, lb.width, lb.height, pad=2.0)
+                    for lb in placed_labels
+                ):
+                    continue
+                if any(
+                    _rect_overlaps(cx, cy, lbl_w, lbl_h, rx, ry, rw, rh, pad=2.0)
+                    for rx, ry, rw, rh in res_boxes
+                ):
+                    continue
+                if any(
+                    _segment_hits_rect(sp0, sp1, cx, cy, lbl_w, lbl_h, pad=2.5)
+                    for sp0, sp1 in other_segs
+                ):
+                    continue
+                lbl = LaidOutLabel(
+                    text=text,
+                    x=round(cx, 1),
+                    y=round(cy, 1),
+                    width=lbl_w,
+                    height=lbl_h,
+                )
+                placed_labels.append(lbl)
+                return lbl
 
     return None
 
@@ -1167,11 +1200,27 @@ def _run_pipeline_grid_layout(
     visible_nodes = [n for n in ir.nodes if n.id not in excluded]
     vis_by_id = {n.id: n for n in visible_nodes}
 
-    # Group visible nodes by partition column
+    # Partition visible nodes into 3 architectural zones (like CVA6 microarchitecture):
+    #   1. Top Zone: Memory / Cache Subsystem (spans horizontally above pipeline)
+    #   2. Middle Zone: Main horizontal pipeline stages (Frontend -> ID -> Issue -> EX -> Commit/WB)
+    #   3. Bottom Zone: Control / CSR / Debug / Tracer (laid out horizontally below pipeline)
+    top_zone_nodes: list[IRNode] = []
+    bot_zone_nodes: list[IRNode] = []
     col_map: dict[int, list[IRNode]] = {}
+    node_zone: dict[str, str] = {}
+
     for n in visible_nodes:
-        col_idx = partitions.get(n.id, 2)
-        col_map.setdefault(col_idx, []).append(n)
+        txt = f"{n.id}_{n.definition}"
+        if n.kind != "io" and _TOP_ZONE_PAT.search(txt):
+            top_zone_nodes.append(n)
+            node_zone[n.id] = "top"
+        elif n.kind != "io" and _BOT_ZONE_PAT.search(txt):
+            bot_zone_nodes.append(n)
+            node_zone[n.id] = "bot"
+        else:
+            col_idx = partitions.get(n.id, 2)
+            col_map.setdefault(col_idx, []).append(n)
+            node_zone[n.id] = "mid"
 
     def _node_row_priority(n: IRNode) -> tuple[int, str]:
         sh = classify_node_shape(n, config)
@@ -1190,16 +1239,31 @@ def _run_pipeline_grid_layout(
     sorted_cols = sorted(col_map.keys())
     for c in sorted_cols:
         col_map[c].sort(key=_node_row_priority)
+    top_zone_nodes.sort(key=lambda n: (partitions.get(n.id, 2), n.id))
+    bot_zone_nodes.sort(key=lambda n: (partitions.get(n.id, 2), n.id))
 
     # Pre-compute sizes for each block and any embedded submodules
     child_nodes_map: dict[str, list[IRNode]] = {}
     child_size_map: dict[str, list[tuple[float, float]]] = {}
+    child_orient_map: dict[str, str] = {}
     raw_size: dict[str, tuple[float, float]] = {}
 
     child_pad_x = 10.0
     child_pad_top = 38.0
     child_pad_bot = 10.0
     child_gap_y = 8.0
+    child_gap_x = 10.0
+
+    def _resolve_child_orient(n: IRNode) -> str:
+        ov = config.layout.container_layout
+        if n.id in ov:
+            return ov[n.id]
+        if n.definition in ov:
+            return ov[n.definition]
+        if config.layout.child_layout in ("row", "column"):
+            return config.layout.child_layout
+        # 'auto': horizontal row in top/bottom bands, vertical column in middle pipeline stages
+        return "row" if node_zone.get(n.id) in ("top", "bot") else "column"
 
     for n in visible_nodes:
         own_w, own_h = _compute_node_size(n, west_ports=1, east_ports=1, compact_child=False)
@@ -1220,14 +1284,25 @@ def _run_pipeline_grid_layout(
                 for c in real_children
             ]
             csizes = [(cw, min(ch, 50.0)) for cw, ch in csizes]
-            max_cw = max(cw for cw, _ in csizes)
-            cont_w = max(own_w, max_cw + 2.0 * child_pad_x)
-            cont_h = (
-                child_pad_top
-                + sum(ch for _, ch in csizes)
-                + child_gap_y * max(0, len(csizes) - 1)
-                + child_pad_bot
-            )
+            orient = _resolve_child_orient(n)
+            child_orient_map[n.id] = orient
+            if orient == "row":
+                cont_w = max(
+                    own_w,
+                    sum(cw for cw, _ in csizes)
+                    + child_gap_x * max(0, len(csizes) - 1)
+                    + 2.0 * child_pad_x,
+                )
+                cont_h = child_pad_top + max(ch for _, ch in csizes) + child_pad_bot
+            else:
+                max_cw = max(cw for cw, _ in csizes)
+                cont_w = max(own_w, max_cw + 2.0 * child_pad_x)
+                cont_h = (
+                    child_pad_top
+                    + sum(ch for _, ch in csizes)
+                    + child_gap_y * max(0, len(csizes) - 1)
+                    + child_pad_bot
+                )
             child_nodes_map[n.id] = real_children
             child_size_map[n.id] = csizes
             raw_size[n.id] = (round(cont_w, 1), round(cont_h, 1))
@@ -1289,15 +1364,18 @@ def _run_pipeline_grid_layout(
     # Count skip/feedback edges that need top/bottom return bus tracks
     skip_edges: list[tuple[str, str]] = []
     for u, v in sorted(merged_pairs.keys()):
-        cu, cv = partitions.get(u, 2), partitions.get(v, 2)
-        if abs(cu - cv) > 1:
-            skip_edges.append((u, v))
+        if node_zone.get(u) == "mid" and node_zone.get(v) == "mid":
+            cu, cv = partitions.get(u, 2), partitions.get(v, 2)
+            if abs(cu - cv) > 1:
+                skip_edges.append((u, v))
 
     track_step = 13.0
     n_top_tracks = len(skip_edges) // 2
     n_bot_tracks = len(skip_edges) - n_top_tracks
-    top_bus_h = (n_top_tracks * track_step + 14.0) if n_top_tracks > 0 else 8.0
-    bot_bus_h = (n_bot_tracks * track_step + 14.0) if n_bot_tracks > 0 else 8.0
+    # Reserve 22px dedicated strip above content_top for stage header labels
+    stage_hdr_h = 22.0
+    top_bus_h = max(24.0 if top_zone_nodes else 8.0, n_top_tracks * track_step + 16.0) + stage_hdr_h
+    bot_bus_h = max(28.0 if bot_zone_nodes else 8.0, n_bot_tracks * track_step + 18.0)
 
     has_side_bars = bool(io_stubs)
     bar_w = 26.0
@@ -1306,63 +1384,108 @@ def _run_pipeline_grid_layout(
     frame_pad_x = 18.0
     frame_pad_top = 32.0
     frame_pad_bot = 16.0
-    col_gap = 44.0
+    col_gap = 48.0
+    zone_gap_x = 24.0
+
+    top_zone_h = max((raw_size[n.id][1] for n in top_zone_nodes), default=0.0)
+    bot_zone_h = max((raw_size[n.id][1] for n in bot_zone_nodes), default=0.0)
+    top_zone_w = (
+        sum(raw_size[n.id][0] for n in top_zone_nodes)
+        + zone_gap_x * max(0, len(top_zone_nodes) - 1)
+    )
+    bot_zone_w = (
+        sum(raw_size[n.id][0] for n in bot_zone_nodes)
+        + zone_gap_x * max(0, len(bot_zone_nodes) - 1)
+    )
 
     frame_x = (outer_pad_x + bar_w + bar_gap) if has_side_bars else outer_pad_x
     frame_y = 34.0 if has_side_bars else 30.0
-    content_top = frame_y + frame_pad_top + top_bus_h
+
+    top_zone_y = frame_y + frame_pad_top
+    content_top = top_zone_y + (top_zone_h + top_bus_h if top_zone_nodes else top_bus_h)
     max_col_h = max(col_heights.values()) if col_heights else 80.0
     content_bot = content_top + max_col_h
-    frame_h = (content_bot - frame_y) + bot_bus_h + frame_pad_bot
+    bot_zone_y = content_bot + bot_bus_h
+    frame_h = (bot_zone_y + bot_zone_h - frame_y) + frame_pad_bot
 
     col_x: dict[int, float] = {}
     cur_x = frame_x + frame_pad_x
     for c in sorted_cols:
         col_x[c] = cur_x
         cur_x += col_widths[c] + col_gap
-    frame_w = (cur_x - col_gap) + frame_pad_x - frame_x
+    mid_w = (cur_x - col_gap) - (frame_x + frame_pad_x) if sorted_cols else 200.0
+    inner_w_tot = max(mid_w, top_zone_w, bot_zone_w)
+    frame_w = inner_w_tot + 2.0 * frame_pad_x
 
     total_w = frame_x + frame_w + ((bar_gap + bar_w + outer_pad_x) if has_side_bars else outer_pad_x)
     total_h = frame_y + frame_h + (36.0 if has_side_bars else 20.0)
 
-    # Position nodes & embedded children
+    # Position nodes & embedded children across all 3 zones
     laid_nodes: dict[str, LaidOutNode] = {}
     all_clks: set[str] = set()
 
-    for c in sorted_cols:
-        grp = col_map[c]
-        cw = col_widths[c]
-        ch_tot = col_heights[c]
-        cur_y = content_top + (max_col_h - ch_tot) / 2.0
-        for n in grp:
-            _, nh = raw_size[n.id]
-            has_nested = n.id in child_nodes_map
-            for clk in n.domains.clk:
-                all_clks.add(clk)
-            laid_nodes[n.id] = LaidOutNode(
-                id=n.id,
-                definition=n.definition,
-                kind=n.kind,
-                params=dict(n.params),
-                array=n.array,
-                domains_clk=list(n.domains.clk),
-                domains_rst=list(n.domains.rst),
-                drill_down=n.drill_down,
-                x=round(col_x[c], 1),
-                y=round(cur_y, 1),
-                width=round(cw, 1),
-                height=round(nh, 1),
-                rel_x=round(col_x[c], 1),
-                rel_y=round(cur_y, 1),
-                parent_id=None,
-                is_container=has_nested,
-                display_name=n.id,
-                shape=classify_node_shape(n, config, is_container=has_nested),
-                ports=[],
-            )
-            if has_nested:
-                cy = cur_y + child_pad_top
-                inner_w = cw - 2.0 * child_pad_x
+    def _place_node_with_children(n: IRNode, nx: float, ny: float, nw: float, nh: float) -> None:
+        has_nested = n.id in child_nodes_map
+        for clk in n.domains.clk:
+            all_clks.add(clk)
+        laid_nodes[n.id] = LaidOutNode(
+            id=n.id,
+            definition=n.definition,
+            kind=n.kind,
+            params=dict(n.params),
+            array=n.array,
+            domains_clk=list(n.domains.clk),
+            domains_rst=list(n.domains.rst),
+            drill_down=n.drill_down,
+            x=round(nx, 1),
+            y=round(ny, 1),
+            width=round(nw, 1),
+            height=round(nh, 1),
+            rel_x=round(nx, 1),
+            rel_y=round(ny, 1),
+            parent_id=None,
+            is_container=has_nested,
+            display_name=n.id,
+            shape=classify_node_shape(n, config, is_container=has_nested),
+            ports=[],
+        )
+        if has_nested:
+            orient = child_orient_map.get(n.id, "column")
+            if orient == "row":
+                cx = nx + child_pad_x
+                cy = ny + child_pad_top
+                row_h = max(ch_h for _, ch_h in child_size_map[n.id])
+                for ch_n, (ch_w, _ch_h) in zip(
+                    child_nodes_map[n.id], child_size_map[n.id], strict=False
+                ):
+                    gid = f"{n.id}::{ch_n.id}"
+                    for clk in ch_n.domains.clk:
+                        all_clks.add(clk)
+                    laid_nodes[gid] = LaidOutNode(
+                        id=gid,
+                        definition=ch_n.definition,
+                        kind=ch_n.kind,
+                        params=dict(ch_n.params),
+                        array=ch_n.array,
+                        domains_clk=list(ch_n.domains.clk),
+                        domains_rst=list(ch_n.domains.rst),
+                        drill_down=ch_n.drill_down,
+                        x=round(cx, 1),
+                        y=round(cy, 1),
+                        width=round(ch_w, 1),
+                        height=round(row_h, 1),
+                        rel_x=round(cx - nx, 1),
+                        rel_y=round(cy - ny, 1),
+                        parent_id=n.id,
+                        is_container=False,
+                        display_name=ch_n.id,
+                        shape=classify_node_shape(ch_n, config, is_container=False),
+                        ports=[],
+                    )
+                    cx += ch_w + child_gap_x
+            else:
+                cy = ny + child_pad_top
+                inner_cw = nw - 2.0 * child_pad_x
                 for ch_n, (_, ch_h) in zip(
                     child_nodes_map[n.id], child_size_map[n.id], strict=False
                 ):
@@ -1378,12 +1501,12 @@ def _run_pipeline_grid_layout(
                         domains_clk=list(ch_n.domains.clk),
                         domains_rst=list(ch_n.domains.rst),
                         drill_down=ch_n.drill_down,
-                        x=round(col_x[c] + child_pad_x, 1),
+                        x=round(nx + child_pad_x, 1),
                         y=round(cy, 1),
-                        width=round(inner_w, 1),
+                        width=round(inner_cw, 1),
                         height=round(ch_h, 1),
                         rel_x=round(child_pad_x, 1),
-                        rel_y=round(cy - cur_y, 1),
+                        rel_y=round(cy - ny, 1),
                         parent_id=n.id,
                         is_container=False,
                         display_name=ch_n.id,
@@ -1391,16 +1514,46 @@ def _run_pipeline_grid_layout(
                         ports=[],
                     )
                     cy += ch_h + child_gap_y
+
+    # 1) Place Middle Zone pipeline columns
+    for c in sorted_cols:
+        grp = col_map[c]
+        cw = col_widths[c]
+        ch_tot = col_heights[c]
+        cur_y = content_top + (max_col_h - ch_tot) / 2.0
+        for n in grp:
+            _, nh = raw_size[n.id]
+            _place_node_with_children(n, col_x[c], cur_y, cw, nh)
             cur_y += nh + row_gap
 
+    # 2) Place Top Zone (Cache / Memory Subsystem) centered horizontally above pipeline
+    if top_zone_nodes:
+        tx = frame_x + frame_pad_x + (inner_w_tot - top_zone_w) / 2.0
+        for n in top_zone_nodes:
+            nw, nh = raw_size[n.id]
+            _place_node_with_children(n, tx, top_zone_y + (top_zone_h - nh) / 2.0, nw, nh)
+            tx += nw + zone_gap_x
+
+    # 3) Place Bottom Zone (Control / CSR / Debug / Tracer) horizontally below pipeline
+    if bot_zone_nodes:
+        bx = frame_x + frame_pad_x + (inner_w_tot - bot_zone_w) / 2.0
+        for n in bot_zone_nodes:
+            nw, nh = raw_size[n.id]
+            _place_node_with_children(n, bx, bot_zone_y, nw, nh)
+            bx += nw + zone_gap_x
+
     if all_clks:
-        total_h += 32.0
+        total_h += 28.0
+    # Reserve bottom strip for block-role color legend
+    total_h += 28.0
 
     # Pre-assign evenly distributed EAST/WEST port Y positions for adjacent-column
-    # edges, sorted by the peer node's vertical center so arrows never overlap or cross.
+    # middle-zone edges, sorted by the peer node's vertical center so arrows never overlap.
     east_peers: dict[str, list[tuple[float, tuple[str, str]]]] = {}
     west_peers: dict[str, list[tuple[float, tuple[str, str]]]] = {}
     for src, dst in sorted(merged_pairs.keys()):
+        if node_zone.get(src) != "mid" or node_zone.get(dst) != "mid":
+            continue
         cs, cd = partitions.get(src, 2), partitions.get(dst, 2)
         if abs(cd - cs) == 1:
             sn, dn = laid_nodes[src], laid_nodes[dst]
@@ -1424,6 +1577,14 @@ def _run_pipeline_grid_layout(
         cnt = len(items)
         for k, (_py, ekey) in enumerate(items):
             west_y_map[(nid, ekey)] = round(nd.y + nd.height * (k + 1) / (cnt + 1), 1)
+
+    # Track row index within each column so non-adjacent same-column edges
+    # route around intermediate blocks in a clean side lane instead of cutting through them.
+    node_row_idx: dict[str, int] = {}
+    for c in sorted_cols:
+        for r_idx, n in enumerate(col_map[c]):
+            node_row_idx[n.id] = r_idx
+    same_col_lane: dict[int, int] = {}
 
     # Route orthogonal edges cleanly
     laid_edges: list[LaidOutEdge] = []
@@ -1465,14 +1626,99 @@ def _run_pipeline_grid_layout(
         )
 
         pts: list[Point] = []
-        if cs == cd:
-            # Same column: short straight vertical arrow between stacked blocks
-            upper, lower = (sn, dn) if sn.y < dn.y else (dn, sn)
-            mx = round(upper.x + upper.width / 2.0, 1)
-            if sn.y < dn.y:
-                pts = [Point(mx, upper.y + upper.height), Point(mx, lower.y)]
+        zs, zd = node_zone.get(src, "mid"), node_zone.get(dst, "mid")
+        if zs != "mid" or zd != "mid":
+            # Cross-zone or within Top/Bottom horizontal band: route cleanly through
+            # the dedicated horizontal channel between zones.
+            if zs == zd:
+                # Same horizontal top/bottom band: adjacent blocks connect directly;
+                # non-adjacent blocks route cleanly through the adjacent bus channel.
+                left_n, right_n = (sn, dn) if sn.x < dn.x else (dn, sn)
+                band_list = top_zone_nodes if zs == "top" else bot_zone_nodes
+                band_ids = [bn.id for bn in band_list]
+                i_l = band_ids.index(left_n.id) if left_n.id in band_ids else 0
+                i_r = band_ids.index(right_n.id) if right_n.id in band_ids else 1
+                if abs(i_r - i_l) <= 1:
+                    ym = round(left_n.y + left_n.height * 0.5, 1)
+                    p_list = [Point(left_n.x + left_n.width, ym), Point(right_n.x, ym)]
+                elif zs == "bot":
+                    ch_y = round(content_bot + 10.0 + (idx % 4) * 6.0, 1)
+                    lx = round(left_n.x + left_n.width * 0.5, 1)
+                    rx = round(right_n.x + right_n.width * 0.5, 1)
+                    p_list = [Point(lx, left_n.y), Point(lx, ch_y), Point(rx, ch_y), Point(rx, right_n.y)]
+                else:
+                    ch_y = round(top_zone_y + top_zone_h + 10.0 + (idx % 3) * 6.0, 1)
+                    lx = round(left_n.x + left_n.width * 0.5, 1)
+                    rx = round(right_n.x + right_n.width * 0.5, 1)
+                    p_list = [
+                        Point(lx, left_n.y + left_n.height),
+                        Point(lx, ch_y),
+                        Point(rx, ch_y),
+                        Point(rx, right_n.y + right_n.height),
+                    ]
+                pts = p_list if sn.x < dn.x else list(reversed(p_list))
+            elif (zs == "top" and zd == "bot") or (zs == "bot" and zd == "top"):
+                # Direct Top <-> Bottom edge: route vertically through the nearest
+                # inter-column gap in the middle pipeline so it never cuts any block.
+                top_n, bot_n = (sn, dn) if zs == "top" else (dn, sn)
+                tx = round(top_n.x + top_n.width * 0.5, 1)
+                bx = round(bot_n.x + bot_n.width * 0.5, 1)
+                gap_xs = [
+                    round(col_x[sorted_cols[i]] + col_widths[sorted_cols[i]] + col_gap / 2.0, 1)
+                    for i in range(len(sorted_cols) - 1)
+                ]
+                if not gap_xs:
+                    gap_xs = [round(frame_x + 10.0, 1)]
+                mid_target = (tx + bx) / 2.0
+                best_gx = min(gap_xs, key=lambda gx: abs(gx - mid_target))
+                ch_top_y = round(top_zone_y + top_zone_h + 8.0 + (idx % 3) * 5.0, 1)
+                ch_bot_y = round(content_bot + 8.0 + (idx % 3) * 5.0, 1)
+                p_list = [
+                    Point(tx, top_n.y + top_n.height),
+                    Point(tx, ch_top_y),
+                    Point(best_gx, ch_top_y),
+                    Point(best_gx, ch_bot_y),
+                    Point(bx, ch_bot_y),
+                    Point(bx, bot_n.y),
+                ]
+                pts = p_list if zs == "top" else list(reversed(p_list))
+            elif zs == "top" or zd == "top":
+                top_n, mid_n = (sn, dn) if zs == "top" else (dn, sn)
+                tx = round(top_n.x + top_n.width * 0.5, 1)
+                mx = round(mid_n.x + mid_n.width * 0.5, 1)
+                ch_y = round(top_zone_y + top_zone_h + 10.0 + (idx % 3) * 6.0, 1)
+                p_list = [Point(tx, top_n.y + top_n.height), Point(tx, ch_y), Point(mx, ch_y), Point(mx, mid_n.y)]
+                pts = p_list if zs == "top" else list(reversed(p_list))
             else:
-                pts = [Point(mx, lower.y), Point(mx, upper.y + upper.height)]
+                # Bottom zone <-> Middle zone
+                bot_n, mid_n = (sn, dn) if zs == "bot" else (dn, sn)
+                bx = round(bot_n.x + bot_n.width * 0.5, 1)
+                mx = round(mid_n.x + mid_n.width * 0.5, 1)
+                ch_y = round(content_bot + 10.0 + (idx % 4) * 6.0, 1)
+                p_list = [Point(bx, bot_n.y), Point(bx, ch_y), Point(mx, ch_y), Point(mx, mid_n.y + mid_n.height)]
+                pts = p_list if zs == "bot" else list(reversed(p_list))
+        elif cs == cd:
+            # Same column: adjacent rows connect directly; non-adjacent rows route
+            # cleanly in a vertical side lane beside the column to avoid cutting through blocks.
+            upper, lower = (sn, dn) if sn.y < dn.y else (dn, sn)
+            if abs(node_row_idx.get(src, 0) - node_row_idx.get(dst, 0)) <= 1:
+                mx = round(upper.x + upper.width / 2.0, 1)
+                if sn.y < dn.y:
+                    pts = [Point(mx, upper.y + upper.height), Point(mx, lower.y)]
+                else:
+                    pts = [Point(mx, lower.y), Point(mx, upper.y + upper.height)]
+            else:
+                slane = same_col_lane.get(cs, 0)
+                same_col_lane[cs] = slane + 1
+                side_x = round(upper.x + upper.width + 6.0 + (slane % 4) * 6.0, 1)
+                ys = round(sn.y + sn.height / 2.0, 1)
+                yd = round(dn.y + dn.height / 2.0, 1)
+                pts = [
+                    Point(sn.x + sn.width, ys),
+                    Point(side_x, ys),
+                    Point(side_x, yd),
+                    Point(dn.x + dn.width, yd),
+                ]
         elif abs(cd - cs) == 1:
             # Adjacent columns: clean horizontal arrow in the inter-column channel
             left_n, right_n = (sn, dn) if sn.x < dn.x else (dn, sn)
@@ -1494,28 +1740,61 @@ def _run_pipeline_grid_layout(
                 ]
             pts = p_list if sn.x < dn.x else list(reversed(p_list))
         else:
-            # Non-adjacent / feedback: route cleanly along top or bottom return bus
+            # Non-adjacent / feedback: route cleanly along top or bottom return bus.
+            # If src or dst is not at the top/bottom of its column, step out into
+            # the inter-column side lane first so vertical runs never cut through siblings.
             use_top = top_track_idx < n_top_tracks and (
                 (sn.y + sn.height / 2.0 + dn.y + dn.height / 2.0) / 2.0
                 < (content_top + content_bot) / 2.0
             )
             if use_top:
-                ty = round(content_top - 10.0 - top_track_idx * track_step, 1)
+                ty = round(content_top - stage_hdr_h - 10.0 - top_track_idx * track_step, 1)
                 top_track_idx += 1
-                sx = round(sn.x + sn.width * (0.35 + 0.12 * (top_track_idx % 3)), 1)
-                dx = round(dn.x + dn.width * (0.35 + 0.12 * (top_track_idx % 3)), 1)
-                pts = [Point(sx, sn.y), Point(sx, ty), Point(dx, ty), Point(dx, dn.y)]
+                s_blocked = node_row_idx.get(src, 0) > 0
+                d_blocked = node_row_idx.get(dst, 0) > 0
+                pts = []
+                if s_blocked:
+                    sl = same_col_lane.get(cs, 0)
+                    same_col_lane[cs] = sl + 1
+                    sx = round(sn.x + sn.width + 7.0 + (sl % 4) * 6.0, 1)
+                    sy = round(sn.y + sn.height * 0.5, 1)
+                    pts.extend([Point(sn.x + sn.width, sy), Point(sx, sy), Point(sx, ty)])
+                else:
+                    sx = round(sn.x + sn.width * (0.35 + 0.12 * (top_track_idx % 3)), 1)
+                    pts.extend([Point(sx, sn.y), Point(sx, ty)])
+                if d_blocked:
+                    dl = same_col_lane.get(cd, 0)
+                    same_col_lane[cd] = dl + 1
+                    dx = round(dn.x + dn.width + 7.0 + (dl % 4) * 6.0, 1)
+                    dy = round(dn.y + dn.height * 0.5, 1)
+                    pts.extend([Point(dx, ty), Point(dx, dy), Point(dn.x + dn.width, dy)])
+                else:
+                    dx = round(dn.x + dn.width * (0.35 + 0.12 * (top_track_idx % 3)), 1)
+                    pts.extend([Point(dx, ty), Point(dx, dn.y)])
             else:
                 ty = round(content_bot + 10.0 + bot_track_idx * track_step, 1)
                 bot_track_idx += 1
-                sx = round(sn.x + sn.width * (0.35 + 0.12 * (bot_track_idx % 3)), 1)
-                dx = round(dn.x + dn.width * (0.35 + 0.12 * (bot_track_idx % 3)), 1)
-                pts = [
-                    Point(sx, sn.y + sn.height),
-                    Point(sx, ty),
-                    Point(dx, ty),
-                    Point(dx, dn.y + dn.height),
-                ]
+                s_blocked = node_row_idx.get(src, 0) < len(col_map.get(cs, [])) - 1
+                d_blocked = node_row_idx.get(dst, 0) < len(col_map.get(cd, [])) - 1
+                pts = []
+                if s_blocked:
+                    sl = same_col_lane.get(cs, 0)
+                    same_col_lane[cs] = sl + 1
+                    sx = round(sn.x + sn.width + 7.0 + (sl % 4) * 6.0, 1)
+                    sy = round(sn.y + sn.height * 0.5, 1)
+                    pts.extend([Point(sn.x + sn.width, sy), Point(sx, sy), Point(sx, ty)])
+                else:
+                    sx = round(sn.x + sn.width * (0.35 + 0.12 * (bot_track_idx % 3)), 1)
+                    pts.extend([Point(sx, sn.y + sn.height), Point(sx, ty)])
+                if d_blocked:
+                    dl = same_col_lane.get(cd, 0)
+                    same_col_lane[cd] = dl + 1
+                    dx = round(dn.x + dn.width + 7.0 + (dl % 4) * 6.0, 1)
+                    dy = round(dn.y + dn.height * 0.5, 1)
+                    pts.extend([Point(dx, ty), Point(dx, dy), Point(dn.x + dn.width, dy)])
+                else:
+                    dx = round(dn.x + dn.width * (0.35 + 0.12 * (bot_track_idx % 3)), 1)
+                    pts.extend([Point(dx, ty), Point(dx, dn.y + dn.height)])
 
         bends = pts[1:-1] if len(pts) > 2 else []
         laid_edges.append(
@@ -1542,12 +1821,63 @@ def _run_pipeline_grid_layout(
             )
         )
 
-    # Collision-free edge labels (only where space is completely clear)
+    # Build stage bands first so their header boxes are reserved during label placement
+    stage_names = {
+        1: "Frontend / IF",
+        2: "ID (Decode)",
+        3: "Issue",
+        4: "EX (Execute)",
+        5: "Commit / WB",
+    }
+    stage_colors = {
+        1: "#f0fdf4",
+        2: "#f8fafc",
+        3: "#f1f5f9",
+        4: "#f0f9ff",
+        5: "#fdf2f8",
+    }
+    stage_bands: list[dict[str, Any]] = []
+    reserved_hdrs: list[tuple[float, float, float, float]] = [
+        (frame_x, frame_y, frame_w, 22.0)
+    ]
+    for c in sorted_cols:
+        if not (1 <= c <= 5):
+            continue
+        pad = 8.0
+        bx = round(col_x[c] - pad, 1)
+        by = round(content_top - stage_hdr_h + 2.0, 1)
+        bw = round(col_widths[c] + 2.0 * pad, 1)
+        bh = round(max_col_h + stage_hdr_h + 6.0, 1)
+        stage_bands.append(
+            {
+                "stage": c,
+                "label": stage_names.get(c, f"Stage {c}"),
+                "color": stage_colors.get(c, "#f8fafc"),
+                "x": bx,
+                "y": by,
+                "width": bw,
+                "height": bh,
+            }
+        )
+        reserved_hdrs.append((bx, by, bw, 18.0))
+
+    # Collision-free edge labels (avoiding blocks, other labels, headers, and all other wires)
+    all_edge_segs: list[list[tuple[Point, Point]]] = [
+        list(zip(e.points, e.points[1:], strict=False)) for e in laid_edges
+    ]
     placed_labels: list[LaidOutLabel] = []
-    for edge in laid_edges:
+    for e_i, edge in enumerate(laid_edges):
         if edge.label_text and edge.points:
+            other_segs = [
+                seg for j, segs in enumerate(all_edge_segs) if j != e_i for seg in segs
+            ]
             edge.label = _place_label_on_edge(
-                edge.points, edge.label_text, laid_nodes, placed_labels
+                edge.points,
+                edge.label_text,
+                laid_nodes,
+                placed_labels,
+                other_segments=other_segs,
+                reserved_boxes=reserved_hdrs,
             )
 
     # Build Left & Right External Interface Bars (matching refs/ibex_diagram.svg)
@@ -1593,26 +1923,6 @@ def _run_pipeline_grid_layout(
         if right_bar.connections:
             interface_bars.append(right_bar)
 
-    # Pastel stage bands inside the Core Frame
-    stage_names = {1: "IF (Fetch)", 2: "ID (Decode)", 3: "EX (Execute)", 4: "WB (Writeback)"}
-    stage_colors = {1: "#f0fdf4", 2: "#f8fafc", 3: "#f0f9ff", 4: "#fdf2f8"}
-    stage_bands: list[dict[str, Any]] = []
-    for c in sorted_cols:
-        if not (1 <= c <= 4):
-            continue
-        pad = 8.0
-        stage_bands.append(
-            {
-                "stage": c,
-                "label": stage_names.get(c, f"Stage {c}"),
-                "color": stage_colors.get(c, "#f8fafc"),
-                "x": round(col_x[c] - pad, 1),
-                "y": round(frame_y + 22.0, 1),
-                "width": round(col_widths[c] + 2.0 * pad, 1),
-                "height": round(frame_h - 32.0, 1),
-            }
-        )
-
     return LayoutResult(
         module=ir.module,
         width=round(max(total_w, 320.0), 1),
@@ -1648,6 +1958,26 @@ def run_elk_layout(
     )
     eff_embed = embed_depth if embed_depth is not None else config.layout.embed_depth
     ir_map = all_irs or {}
+
+    # Dispatch to template-specific layout engines when requested
+    tpl = getattr(config.layout, "template", "cpu_pipeline")
+    if tpl in ("cpu_swimlane", "cpu_banded", "soc", "microarch"):
+        from rtl2arch.layout.templates import (
+            run_cpu_banded_layout,
+            run_cpu_swimlane_layout,
+            run_microarch_layout,
+            run_soc_layout,
+        )
+
+        if tpl == "cpu_swimlane":
+            return run_cpu_swimlane_layout(ir=ir, config=config, all_irs=ir_map, eff_embed=max(0, eff_embed))
+        if tpl == "cpu_banded":
+            return run_cpu_banded_layout(ir=ir, config=config, all_irs=ir_map, eff_embed=max(0, eff_embed))
+        if tpl == "soc":
+            return run_soc_layout(ir=ir, config=config, all_irs=ir_map, eff_embed=max(0, eff_embed))
+        if tpl == "microarch":
+            return run_microarch_layout(ir=ir, config=config, all_irs=ir_map, eff_embed=max(0, eff_embed))
+
     has_pins = bool(config.layout.pin)
     a4_mode = config.layout.page == "a4_portrait"
     if a4_mode and not has_pins and config.layout.edge_mode == "aggregate":
@@ -1776,17 +2106,29 @@ def run_elk_layout(
     )
 
     # Collision-free post-layout label placement for edges whose labels were deferred
+    all_edge_segs_elk: list[list[tuple[Point, Point]]] = [
+        list(zip(e.points, e.points[1:], strict=False)) for e in laid_edges
+    ]
     placed_labels: list[LaidOutLabel] = [e.label for e in laid_edges if e.label is not None]
-    for edge in laid_edges:
+    for e_i, edge in enumerate(laid_edges):
         if edge.label is None and edge.label_text and edge.points:
+            other_segs = [
+                seg for j, segs in enumerate(all_edge_segs_elk) if j != e_i for seg in segs
+            ]
             edge.label = _place_label_on_edge(
-                edge.points, edge.label_text, laid_nodes, placed_labels
+                edge.points,
+                edge.label_text,
+                laid_nodes,
+                placed_labels,
+                other_segments=other_segs,
             )
 
     total_w = float(laid_out.get("width", 800.0))
     total_h = float(laid_out.get("height", 600.0))
     if all_clks:
-        total_h = max(total_h, total_h + 44.0)
+        total_h = max(total_h, total_h + 28.0)
+    # Reserve bottom strip for block-role color legend
+    total_h += 28.0
 
     # Compute CVA6-style pastel stage bands when pipeline partitioning is active
     stage_bands: list[dict[str, Any]] = []

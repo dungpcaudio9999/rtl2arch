@@ -56,10 +56,20 @@ class StylesConfig:
     shapes: dict[str, str] = field(default_factory=dict)
 
 
+AVAILABLE_TEMPLATES: tuple[str, ...] = (
+    "cpu_pipeline",
+    "cpu_swimlane",
+    "cpu_banded",
+    "soc",
+    "microarch",
+)
+
+
 @dataclass
 class LayoutConfig:
     """Layout configuration options."""
 
+    template: str = "cpu_pipeline"  # cpu_pipeline | cpu_swimlane | cpu_banded | soc | microarch
     pin: dict[str, list[float]] = field(default_factory=dict)
     compact_labels: bool = False
     glue_mode: str = "merge"
@@ -73,6 +83,10 @@ class LayoutConfig:
     page: str = "auto"  # 'auto' | 'a4_portrait'
     pipeline_mode: str = "auto"  # 'auto' | 'off'
     pipeline_stages: list[list[str]] = field(default_factory=list)
+    child_layout: str = "auto"  # 'auto' (row in top/bot bands, column in stages) | 'row' | 'column'
+    container_layout: dict[str, str] = field(default_factory=dict)
+    min_edge_width: int = 0  # hide minor control edges narrower than N bits (0 = off)
+    max_edges_per_node: int = 0  # cap displayed edges per node to top-K widest (0 = off)
 
 
 @dataclass
@@ -90,8 +104,16 @@ def _default_config_path() -> Path:
     return Path(__file__).resolve().parent.parent / "configs" / "default.yaml"
 
 
-def load_config(config_path: str | Path | None = None) -> Rtl2ArchConfig:
-    """Load configuration from YAML, merged over default.yaml."""
+def _template_config_path(template: str) -> Path:
+    norm = template.strip().lower().replace("-", "_")
+    return Path(__file__).resolve().parent.parent / "configs" / "templates" / f"{norm}.yaml"
+
+
+def load_config(
+    config_path: str | Path | None = None,
+    template: str | None = None,
+) -> Rtl2ArchConfig:
+    """Load configuration from YAML, merged over default.yaml and optional template preset."""
     default_path = _default_config_path()
     base_data: dict[str, Any] = {}
     if default_path.exists():
@@ -100,12 +122,37 @@ def load_config(config_path: str | Path | None = None) -> Rtl2ArchConfig:
             if isinstance(loaded, dict):
                 base_data = loaded
 
+    if template is not None:
+        norm_tpl = template.strip().lower().replace("-", "_")
+        if norm_tpl not in AVAILABLE_TEMPLATES:
+            raise ValueError(
+                f"Unknown template '{template}'. Available: {', '.join(AVAILABLE_TEMPLATES)}"
+            )
+        tpl_path = _template_config_path(norm_tpl)
+        if tpl_path.exists():
+            with tpl_path.open("r", encoding="utf-8") as fh:
+                tpl_data = yaml.safe_load(fh) or {}
+            if isinstance(tpl_data, dict):
+                base_data = _merge_dicts(base_data, tpl_data)
+        base_data = _merge_dicts(base_data, {"layout": {"template": norm_tpl}})
+
     if config_path is not None:
         user_path = Path(config_path)
         with user_path.open("r", encoding="utf-8") as fh:
             user_data = yaml.safe_load(fh) or {}
         if not isinstance(user_data, dict):
             raise ValueError(f"Config file must be a YAML mapping: {config_path}")
+        # If user YAML specifies a template and CLI didn't, apply template preset first
+        if template is None:
+            user_tpl = (user_data.get("layout") or {}).get("template")
+            if user_tpl:
+                norm_tpl = str(user_tpl).strip().lower().replace("-", "_")
+                tpl_path = _template_config_path(norm_tpl)
+                if tpl_path.exists():
+                    with tpl_path.open("r", encoding="utf-8") as fh:
+                        tpl_data = yaml.safe_load(fh) or {}
+                    if isinstance(tpl_data, dict):
+                        base_data = _merge_dicts(base_data, tpl_data)
         base_data = _merge_dicts(base_data, user_data)
 
     return _parse_config(base_data)
@@ -158,7 +205,9 @@ def _parse_config(data: dict[str, Any]) -> Rtl2ArchConfig:
     stages_raw = l_raw.get("pipeline_stages") or []
     pipeline_stages = [[str(item) for item in grp] for grp in stages_raw if isinstance(grp, list)]
     page_val = str(l_raw.get("page", "auto")).replace("-", "_")
+    tpl_val = str(l_raw.get("template", "cpu_pipeline")).strip().lower().replace("-", "_")
     layout_cfg = LayoutConfig(
+        template=tpl_val,
         pin=pins,
         compact_labels=bool(l_raw.get("compact_labels", False)),
         glue_mode=str(l_raw.get("glue_mode", "merge")),
@@ -170,6 +219,12 @@ def _parse_config(data: dict[str, Any]) -> Rtl2ArchConfig:
         page=page_val,
         pipeline_mode=str(l_raw.get("pipeline_mode", "auto")),
         pipeline_stages=pipeline_stages,
+        child_layout=str(l_raw.get("child_layout", "auto")),
+        container_layout={
+            str(k): str(v) for k, v in (l_raw.get("container_layout") or {}).items()
+        },
+        min_edge_width=int(l_raw.get("min_edge_width", 0)),
+        max_edges_per_node=int(l_raw.get("max_edges_per_node", 0)),
     )
 
     return Rtl2ArchConfig(

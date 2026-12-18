@@ -22,15 +22,49 @@ def _domain_color_map(
 
 
 _ROLE_PALETTE: dict[str, tuple[str, str]] = {
-    "stage": ("#dbeafe", "#2563eb"),
-    "alu": ("#ffedd5", "#ea580c"),
-    "memory": ("#d1fae5", "#059669"),
-    "control": ("#ede9fe", "#7c3aed"),
-    "mux": ("#fef3c7", "#d97706"),
-    "io": ("#e2e8f0", "#475569"),
-    "blackbox": ("#f1f5f9", "#64748b"),
+    "stage": ("#ffffff", "#334155"),
+    "alu": ("#ffffff", "#334155"),
+    "memory": ("#f0f9ff", "#0369a1"),
+    "control": ("#ffffff", "#334155"),
+    "mux": ("#f1f5f9", "#475569"),
+    "bus": ("#f1f5f9", "#0f172a"),
+    "pipe_reg": ("#f8fafc", "#0f172a"),
+    "io": ("#f1f5f9", "#475569"),
+    "blackbox": ("#f8fafc", "#64748b"),
     "default": ("#ffffff", "#334155"),
 }
+
+
+_ROLE_LABELS: dict[str, str] = {
+    "stage": "Pipeline Stage",
+    "alu": "Compute / ALU",
+    "memory": "Memory / Buffer",
+    "control": "Control / CSR",
+    "mux": "Mux / Glue",
+    "bus": "System Bus / Xbar",
+    "pipe_reg": "Pipeline Reg",
+    "io": "I/O",
+    "blackbox": "Blackbox",
+    "default": "Submodule",
+}
+
+
+def _present_roles(layout: LayoutResult) -> list[str]:
+    seen: set[str] = set()
+    for node in layout.nodes.values():
+        if node.is_container:
+            continue
+        role = node.shape
+        if node.kind == "io":
+            role = "io"
+        elif node.kind == "glue":
+            role = "mux"
+        elif node.kind == "blackbox":
+            role = "blackbox"
+        if role in _ROLE_PALETTE:
+            seen.add(role)
+    order = ["stage", "alu", "memory", "control", "mux", "bus", "pipe_reg", "io", "blackbox", "default"]
+    return [r for r in order if r in seen]
 
 
 def _node_style(node: LaidOutNode, dom_colors: dict[str, str]) -> str:
@@ -45,11 +79,17 @@ def _node_style(node: LaidOutNode, dom_colors: dict[str, str]) -> str:
     fill, role_stroke = _ROLE_PALETTE.get(role, _ROLE_PALETTE["default"])
     dashed = "1" if role == "blackbox" else "0"
     stroke = dom_colors.get(node.domains_clk[0], role_stroke) if node.domains_clk else role_stroke
-    stroke_w = "2" if node.domains_clk else "1"
+    stroke_w = "2" if (node.domains_clk or role == "bus") else "1"
+    shape_prefix = ""
+    extra = ""
+    if role == "mux" and not node.is_container and node.width <= 70.0:
+        shape_prefix = "shape=trapezoid;perimeter=trapezoidPerimeter;direction=south;"
+    elif role == "pipe_reg" and not node.is_container:
+        extra = "horizontal=0;verticalAlign=middle;"
     return (
-        f"rounded=0;whiteSpace=wrap;html=1;fillColor={fill};"
+        f"{shape_prefix}rounded=0;whiteSpace=wrap;html=1;fillColor={fill};"
         f"strokeColor={stroke};strokeWidth={stroke_w};dashed={dashed};"
-        "verticalAlign=top;spacingTop=6;fontFamily=Helvetica;fontSize=11;"
+        f"{extra}verticalAlign=top;spacingTop=6;fontFamily=Helvetica;fontSize=11;"
     )
 
 
@@ -285,9 +325,42 @@ def render_drawio(
                 **{"as": "geometry"},
             )
 
+    # Block-role color legend at the bottom
+    roles = _present_roles(layout)
+    if roles:
+        rleg_y = layout.height - 24.0
+        lx = 16.0
+        for idx, role in enumerate(roles):
+            r_fill, r_stroke = _ROLE_PALETTE[role]
+            r_label = _ROLE_LABELS.get(role, role)
+            dashed = "1" if role == "blackbox" else "0"
+            rcell = etree.SubElement(
+                root,
+                "mxCell",
+                id=f"legend_role_{idx}",
+                value=r_label,
+                style=(
+                    f"rounded=0;whiteSpace=wrap;html=1;fillColor={r_fill};"
+                    f"strokeColor={r_stroke};strokeWidth=1.2;dashed={dashed};fontSize=9;"
+                ),
+                vertex="1",
+                parent="1",
+            )
+            lw = max(64.0, len(r_label) * 6.0 + 14.0)
+            etree.SubElement(
+                rcell,
+                "mxGeometry",
+                x=f"{lx:.1f}",
+                y=f"{rleg_y:.1f}",
+                width=f"{lw:.1f}",
+                height="18.0",
+                **{"as": "geometry"},
+            )
+            lx += lw + 8.0
+
     # Legend cells for clock domains (M5)
     if layout.all_clk_domains:
-        legend_y = layout.height - 32.0
+        legend_y = (layout.height - 48.0) if roles else (layout.height - 28.0)
         lx = 16.0
         for idx, clk in enumerate(layout.all_clk_domains):
             c_col = dom_colors[clk]
